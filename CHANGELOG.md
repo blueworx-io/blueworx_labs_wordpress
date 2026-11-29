@@ -13,9 +13,10 @@ versioning.
   building it from scratch on every visit. The visitor's own browser is not asked to
   keep it, so a person who signs in never sees a stale signed-out copy.
   - Needs the automatic cache refresh (Cache) to be on: that is what empties the page
-    cache when a post, comment, menu, widget, theme or plugin changes (comments and
-    an edited widget, and an approved or edited comment, are new triggers). A change nothing watches (a plugin's own settings,
-    stock falling when an order is placed) shows once the hour is up.
+    cache when a post, comment, menu, widget, theme or plugin changes. An approved or
+    edited comment and an edited or moved widget are new triggers. A change nothing
+    watches (a plugin's own settings, stock falling when an order is placed) shows
+    once the hour is up.
   - The header is decided when the page is finished, so a shortcode or block that says
     "do not cache" while the page is built is believed too.
   - Never sent for a signed-in user, the WooCommerce cart, checkout and account pages
