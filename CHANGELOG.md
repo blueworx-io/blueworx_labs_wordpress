@@ -4,6 +4,40 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.105.0] - 2026-11-29
+
+### Added
+- **Guest page cache.** A signed-out visitor's page is now sent with a cache header
+  (`Cache-Control: public, max-age=0, s-maxage=3600`), so the server's page cache
+  (Varnish on Cloudways) keeps it for an hour and shows it again at once instead of
+  building it from scratch on every visit. The visitor's own browser is not asked to
+  keep it, so a person who signs in never sees a stale signed-out copy.
+  - Needs the automatic cache refresh (Cache) to be on: that is what empties the page
+    cache when a post, comment, menu, widget, theme or plugin changes. An approved or
+    edited comment and an edited or moved widget are new triggers. A change nothing
+    watches (a plugin's own settings, stock falling when an order is placed) shows
+    once the hour is up.
+  - The header is decided when the page is finished, so a shortcode or block that says
+    "do not cache" while the page is built is believed too.
+  - Never sent for a signed-in user, the WooCommerce cart, checkout and account pages
+    (and their endpoints), SureCart's checkout, dashboard and order pages, a visitor
+    with a cart, sign-in, comment or post-password cookie, a search, a preview, a
+    feed, a missing page, a password-protected post, a form post, or any page that
+    already said "do not cache".
+  - A page whose address has a query name the plugin does not know (`?add-to-cart=`,
+    a token) is left as it was. Paging, language and shop filter names, and tracking
+    tags, are fine.
+  - It has its own switch under Enhancements > Performance (on by default), so it can
+    be turned off per site. The lifetimes can be changed with the
+    `blueworx_guest_cache_ttl` (never more than 12 hours, before the nonces in a page
+    expire) and `blueworx_guest_cache_browser_ttl` filters.
+  - **For Luke:** a link with `utm_*` or `fbclid` tags is still cached, but as its own
+    copy for each different tag. A plugin cannot change how Varnish names a copy:
+    only the Cloudways Varnish setting that ignores the query string can. Switch it on
+    in Cloudways (Application > Varnish Settings) on each site. To check a page is
+    served from the cache, load it twice and look for an `Age` header on the second
+    answer.
+
 ## [1.104.8] - 2026-11-28
 
 ### Fixed

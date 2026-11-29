@@ -360,6 +360,60 @@ if ( blueworx_feature_enabled( 'cache_auto' ) ) {
 		10,
 		2
 	);
+	// What a visitor sees without a post being saved: an approved comment, a
+	// changed widget area. Stock that falls when an order is placed is not here:
+	// a purge for every order would empty the cache all day on a busy store, so
+	// that waits for the page's one hour to be up.
+	add_action(
+		'transition_comment_status',
+		static function ( $new_status = '', $old_status = '' ) {
+			if ( 'approved' === $new_status || 'approved' === $old_status ) {
+				blueworx_refresh_cache_on_site_change( 'comment change' );
+			}
+		},
+		10,
+		2
+	);
+	add_action(
+		'comment_post',
+		static function ( $comment_id = 0, $approved = 0 ) {
+			if ( 1 === (int) $approved ) {
+				blueworx_refresh_cache_on_site_change( 'comment change' );
+			}
+		},
+		10,
+		2
+	);
+	add_action(
+		'update_option_sidebars_widgets',
+		static function () {
+			blueworx_refresh_cache_on_site_change( 'widget change' );
+		}
+	);
+	// A widget already in place that is edited (a text or block widget) changes
+	// its own option, not the list of places, and the block widgets screen saves
+	// it over the REST API. Only a changed value fires this.
+	add_action(
+		'updated_option',
+		static function ( $option = '' ) {
+			if ( is_string( $option ) && 0 === strpos( $option, 'widget_' ) ) {
+				blueworx_refresh_cache_on_site_change( 'widget change' );
+			}
+		}
+	);
+	// Editing the words of a comment that is already showing. One waiting for
+	// approval, or marked as spam, is seen by no visitor, and a status change
+	// has its own action above.
+	add_action(
+		'edit_comment',
+		static function ( $comment_id = 0 ) {
+			$comment = get_comment( $comment_id );
+
+			if ( $comment && '1' === (string) $comment->comment_approved ) {
+				blueworx_refresh_cache_on_site_change( 'comment change' );
+			}
+		}
+	);
 	foreach ( array( 'activated_plugin', 'deactivated_plugin' ) as $blueworx_plugin_hook ) {
 		add_action(
 			$blueworx_plugin_hook,
