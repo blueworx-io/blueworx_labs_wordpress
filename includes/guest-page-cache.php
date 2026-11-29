@@ -14,9 +14,12 @@
  * - never for a search, a login, a preview, a form post or a page that already
  *   said "do not cache" (nocache_headers(), DONOTCACHEPAGE, its own Cache-Control).
  *
- * The page cache is emptied by the cache refresh (cache-refresh.php) whenever
- * the site changes, so a long server lifetime is safe. The browser is only
- * allowed to keep a page for a minute.
+ * The page cache is emptied by the cache refresh (cache-refresh.php) when a
+ * post, comment, menu, widget, theme, plugin or product stock changes, and this
+ * only runs while that automatic refresh (cache_auto) is on. A change the
+ * refresh cannot see (a plugin's own settings) shows once the lifetime, one
+ * hour, is up. The visitor's own browser is not allowed to keep a page: it does
+ * not notice signing in, and would show the signed-out copy.
  *
  * Tracking tags (utm_*, fbclid and friends) do not stop a page being cached, but
  * Varnish keeps one copy per address, so every different tag is its own copy.
@@ -34,23 +37,27 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * How long the server's page cache may keep a page, in seconds.
  *
- * @return int Seconds, 60 to one week.
+ * Never more than twelve hours: the nonces inside a signed-out page (forms,
+ * guest REST and AJAX calls) stop working after twelve to twenty-four.
+ *
+ * @return int Seconds, 60 to twelve hours.
  */
 function blueworx_guest_cache_ttl() {
-	$ttl = (int) apply_filters( 'blueworx_guest_cache_ttl', 6 * HOUR_IN_SECONDS );
+	$ttl = (int) apply_filters( 'blueworx_guest_cache_ttl', HOUR_IN_SECONDS );
 
-	return max( 60, min( WEEK_IN_SECONDS, $ttl ) );
+	return max( 60, min( 12 * HOUR_IN_SECONDS, $ttl ) );
 }
 
 /**
  * How long a visitor's own browser may keep a page, in seconds.
  *
- * Short, because a purge empties the server's cache but not a browser's.
+ * None by default: a purge empties the server's cache but not a browser's, and
+ * a browser does not notice its user signing in.
  *
  * @return int Seconds, 0 to ten minutes.
  */
 function blueworx_guest_cache_browser_ttl() {
-	return max( 0, min( 600, (int) apply_filters( 'blueworx_guest_cache_browser_ttl', 60 ) ) );
+	return max( 0, min( 600, (int) apply_filters( 'blueworx_guest_cache_browser_ttl', 0 ) ) );
 }
 
 /**
@@ -261,7 +268,31 @@ function blueworx_guest_cache_allowed() {
 }
 
 /**
- * Sends the cache header for a page that may be kept.
+ * Sends the cache header as the page is finished, if it is still cacheable.
+ *
+ * A shortcode or block can say "do not cache" (DONOTCACHEPAGE, or its own
+ * Cache-Control) while the page is being built, long after template_redirect.
+ * The page is held until it is done and asked again, before anything is sent.
+ *
+ * @param string $buffer The finished page.
+ * @return string The page, unchanged.
+ */
+function blueworx_guest_cache_finish( $buffer ) {
+	if ( headers_sent() || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || blueworx_guest_cache_has_cache_control( headers_list() ) ) {
+		return $buffer;
+	}
+
+	$status = http_response_code();
+
+	if ( false === $status || 200 === $status ) {
+		header( 'Cache-Control: ' . blueworx_guest_cache_control_value() );
+	}
+
+	return $buffer;
+}
+
+/**
+ * Starts holding a page that may be kept, so the header can be decided last.
  *
  * Late on template_redirect, so a plugin that has already said the page must
  * not be cached (WooCommerce, a membership plugin) is believed, and so a page
@@ -274,16 +305,19 @@ function blueworx_guest_cache_send() {
 		return;
 	}
 
-	header( 'Cache-Control: ' . blueworx_guest_cache_control_value() );
+	ob_start( 'blueworx_guest_cache_finish' );
 }
 
 /**
  * Hooks the guest page cache when its switch is on.
  *
+ * Also needs the automatic cache refresh: without it nothing empties the
+ * server's cache when the site changes, and a page would stay out of date.
+ *
  * @return void
  */
 function blueworx_guest_page_cache_hooks() {
-	if ( blueworx_feature_enabled( 'guest_page_cache' ) ) {
+	if ( blueworx_feature_enabled( 'guest_page_cache' ) && blueworx_feature_enabled( 'cache_auto' ) ) {
 		add_action( 'template_redirect', 'blueworx_guest_cache_send', 9999 );
 	}
 }

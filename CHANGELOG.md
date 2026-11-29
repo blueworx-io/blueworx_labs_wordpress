@@ -8,11 +8,16 @@ versioning.
 
 ### Added
 - **Guest page cache.** A signed-out visitor's page is now sent with a cache header
-  (`Cache-Control: public, max-age=60, s-maxage=21600`), so the server's page cache
-  (Varnish on Cloudways) keeps it and shows it again at once instead of building it
-  from scratch on every visit. The home page that took 3 to 7 seconds each time now
-  only does so once per page cache refresh (the existing cache refresh already empties
-  the whole page cache whenever the site changes).
+  (`Cache-Control: public, max-age=0, s-maxage=3600`), so the server's page cache
+  (Varnish on Cloudways) keeps it for an hour and shows it again at once instead of
+  building it from scratch on every visit. The visitor's own browser is not asked to
+  keep it, so a person who signs in never sees a stale signed-out copy.
+  - Needs the automatic cache refresh (Cache) to be on: that is what empties the page
+    cache when a post, comment, menu, widget, theme or plugin changes (comments and
+    widgets are new triggers). A change nothing watches (a plugin's own settings,
+    stock falling when an order is placed) shows once the hour is up.
+  - The header is decided when the page is finished, so a shortcode or block that says
+    "do not cache" while the page is built is believed too.
   - Never sent for a signed-in user, the WooCommerce cart, checkout and account pages
     (and their endpoints), SureCart's checkout, dashboard and order pages, a visitor
     with a cart, sign-in, comment or post-password cookie, a search, a preview, a
@@ -23,7 +28,8 @@ versioning.
     tags, are fine.
   - It has its own switch under Enhancements > Performance (on by default), so it can
     be turned off per site. The lifetimes can be changed with the
-    `blueworx_guest_cache_ttl` and `blueworx_guest_cache_browser_ttl` filters.
+    `blueworx_guest_cache_ttl` (never more than 12 hours, before the nonces in a page
+    expire) and `blueworx_guest_cache_browser_ttl` filters.
   - **For Luke:** a link with `utm_*` or `fbclid` tags is still cached, but as its own
     copy for each different tag. A plugin cannot change how Varnish names a copy:
     only the Cloudways Varnish setting that ignores the query string can. Switch it on

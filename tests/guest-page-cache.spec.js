@@ -38,6 +38,8 @@ function pagesSource(expires) {
     "  function is_cart() { return isset( $_SERVER['HTTP_X_BW_FAKE_PAGE'] ) && 'cart' === $_SERVER['HTTP_X_BW_FAKE_PAGE']; }",
     "  function is_checkout() { return isset( $_SERVER['HTTP_X_BW_FAKE_PAGE'] ) && 'checkout' === $_SERVER['HTTP_X_BW_FAKE_PAGE']; }",
     "  function is_account_page() { return isset( $_SERVER['HTTP_X_BW_FAKE_PAGE'] ) && 'account' === $_SERVER['HTTP_X_BW_FAKE_PAGE']; }",
+    "  // A shortcode that says 'do not cache' while the page is being built.",
+    "  add_action( 'wp_footer', function () { if ( isset( $_SERVER['HTTP_X_BW_FAKE_LATE'] ) && ! defined( 'DONOTCACHEPAGE' ) ) { define( 'DONOTCACHEPAGE', true ); } } );",
     '}',
     '',
   ].join('\n');
@@ -75,7 +77,7 @@ test.describe('Guest page cache', () => {
         const res = await guest.get('/');
         expect(res.status()).toBe(200);
         expect(isCacheable(res), `visit ${i + 1}: ${res.headers()['cache-control']}`).toBe(true);
-        expect(res.headers()['cache-control']).toMatch(/s-maxage=21600/);
+        expect(res.headers()['cache-control']).toMatch(/s-maxage=3600/);
       }
 
       const tagged = await guest.get('/?utm_source=news&utm_medium=email&fbclid=abc');
@@ -123,6 +125,10 @@ test.describe('Guest page cache', () => {
         test.skip(!loaded, 'Needs the local test site.');
       }
 
+      // A page that says 'do not cache' only while it is being built is caught too.
+      const late = await guest.get('/', { headers: { 'X-Bw-Fake-Late': '1' } });
+      expect(isCacheable(late), 'late DONOTCACHEPAGE').toBe(false);
+
       for (const kind of ['cart', 'checkout', 'account']) {
         const res = await guest.get('/', { headers: { 'X-Bw-Fake-Page': kind } });
         expect(res.status()).toBe(200);
@@ -132,6 +138,34 @@ test.describe('Guest page cache', () => {
       removePages();
       await guest.dispose();
     }
+  });
+
+  test('it needs the automatic cache refresh, or nothing would empty the cache', async ({ page }) => {
+    await login(page);
+    await page.goto(SETTINGS_PATH);
+    await openSectionFor(page, 'cache_auto');
+    const was = await featureIsOn(page, 'cache_auto');
+    const guest = await request.newContext({ baseURL });
+
+    await restoreAll([
+      [
+        'refresh off',
+        async () => {
+          await setFeature(page, 'cache_auto', false);
+          await save(page);
+          expect(isCacheable(await guest.get('/'))).toBe(false);
+        },
+      ],
+      [
+        'restore',
+        async () => {
+          await page.goto(SETTINGS_PATH);
+          await setFeature(page, 'cache_auto', was);
+          await save(page);
+          await guest.dispose();
+        },
+      ],
+    ]);
   });
 
   test('it can be switched off per site, and back on', async ({ page }) => {

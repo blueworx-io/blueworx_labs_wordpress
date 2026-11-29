@@ -294,7 +294,7 @@ function blueworx_get_feature_definitions() {
 		),
 		'guest_page_cache'      => array(
 			'label'       => __( 'Let the server keep pages for signed-out visitors', 'blueworx-labs-wordpress' ),
-			'description' => __( 'Tells the server\'s page cache (Varnish on Cloudways) it may keep a page and show it again to the next signed-out visitor, so the page starts loading at once instead of being built again. Never used for signed-in people, the cart, checkout and account pages, anyone with something in a cart, searches or previews. Links with utm_ or fbclid tags are each kept as their own page unless the Cloudways Varnish setting to ignore the query string is switched on.', 'blueworx-labs-wordpress' ),
+			'description' => __( 'Tells the server\'s page cache (Varnish on Cloudways) it may keep a page and show it again to the next signed-out visitor, so the page starts loading at once instead of being built again. Never used for signed-in people, the cart, checkout and account pages, anyone with something in a cart, searches or previews. Needs the automatic cache refresh to be on. Links with utm_ or fbclid tags are each kept as their own page unless the Cloudways Varnish setting to ignore the query string is switched on.', 'blueworx-labs-wordpress' ),
 			'section'     => 'performance',
 			'detail'      => null,
 			'guide'       => false,

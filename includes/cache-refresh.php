@@ -360,6 +360,39 @@ if ( blueworx_feature_enabled( 'cache_auto' ) ) {
 		10,
 		2
 	);
+	// What a visitor sees without a post being saved: an approved comment, a
+	// changed widget area. Stock that falls when an order is placed is not here:
+	// a purge for every order would empty the cache all day on a busy store, so
+	// that waits for the page's one hour to be up.
+	add_action(
+		'transition_comment_status',
+		static function ( $new_status = '', $old_status = '' ) {
+			if ( 'approved' === $new_status || 'approved' === $old_status ) {
+				blueworx_refresh_cache_on_site_change( 'comment change' );
+			}
+		},
+		10,
+		2
+	);
+	add_action(
+		'comment_post',
+		static function ( $comment_id = 0, $approved = 0 ) {
+			if ( 1 === (int) $approved ) {
+				blueworx_refresh_cache_on_site_change( 'comment change' );
+			}
+		},
+		10,
+		2
+	);
+	foreach ( array( 'update_option_sidebars_widgets' ) as $blueworx_change_hook ) {
+		add_action(
+			$blueworx_change_hook,
+			static function () {
+				blueworx_refresh_cache_on_site_change( 'widget change' );
+			}
+		);
+	}
+	unset( $blueworx_change_hook );
 	foreach ( array( 'activated_plugin', 'deactivated_plugin' ) as $blueworx_plugin_hook ) {
 		add_action(
 			$blueworx_plugin_hook,

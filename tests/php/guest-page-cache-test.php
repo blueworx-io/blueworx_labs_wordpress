@@ -19,7 +19,12 @@ define( 'WEEK_IN_SECONDS', 604800 );
 
 $GLOBALS['page'] = array();
 
-// What the page is, set by each check: the names of the conditional tags that are true.
+/**
+ * Whether a conditional tag is true for the page a check set up.
+ *
+ * @param string $tag Tag name.
+ * @return bool
+ */
 function page_is( $tag ) {
 	return in_array( $tag, $GLOBALS['page'], true );
 }
@@ -105,10 +110,10 @@ require __DIR__ . '/../../includes/guest-page-cache.php';
  * @return bool
  */
 function decide( $tags, $query = array(), $cookies = array(), $method = 'GET' ) {
-	$GLOBALS['page']              = $tags;
-	$_GET                         = $query;
-	$_COOKIE                      = $cookies;
-	$_SERVER['REQUEST_METHOD']    = $method;
+	$GLOBALS['page']           = $tags;
+	$_GET                      = $query;
+	$_COOKIE                   = $cookies;
+	$_SERVER['REQUEST_METHOD'] = $method;
 	$GLOBALS['options']['surecart_checkout_page_id'] = 42;
 	return blueworx_guest_cache_allowed();
 }
@@ -130,12 +135,42 @@ check( 'the account page is not', decide( array( 'account' ) ), false );
 check( 'an account endpoint (orders, say) is not', decide( array( 'endpoint' ) ), false );
 check( "SureCart's checkout page is not", decide( array( 'surecart_checkout' ) ), false );
 
-check( 'a utm tag does not stop it', decide( array(), array( 'utm_source' => 'x', 'utm_medium' => 'y' ) ), true );
+check(
+	'a utm tag does not stop it',
+	decide(
+		array(),
+		array(
+			'utm_source' => 'x',
+			'utm_medium' => 'y',
+		)
+	),
+	true
+);
 check( 'fbclid does not stop it', decide( array(), array( 'fbclid' => 'abc' ) ), true );
 check( 'paging does not stop it', decide( array(), array( 'paged' => '2' ) ), true );
-check( 'a shop filter does not stop it', decide( array(), array( 'filter_colour' => 'red', 'orderby' => 'price' ) ), true );
+check(
+	'a shop filter does not stop it',
+	decide(
+		array(),
+		array(
+			'filter_colour' => 'red',
+			'orderby'       => 'price',
+		)
+	),
+	true
+);
 check( 'add-to-cart does', decide( array(), array( 'add-to-cart' => '12' ) ), false );
-check( 'a name nobody has vouched for does, even beside a utm tag', decide( array(), array( 'utm_source' => 'x', 'token' => 'abc' ) ), false );
+check(
+	'a name nobody has vouched for does, even beside a utm tag',
+	decide(
+		array(),
+		array(
+			'utm_source' => 'x',
+			'token'      => 'abc',
+		)
+	),
+	false
+);
 
 check( 'a WooCommerce cart cookie stops it', decide( array(), array(), array( 'woocommerce_items_in_cart' => '1' ) ), false );
 check( 'a WooCommerce cart hash cookie stops it', decide( array(), array(), array( 'woocommerce_cart_hash' => 'x' ) ), false );
@@ -143,25 +178,41 @@ check( 'a WooCommerce session cookie stops it', decide( array(), array(), array(
 check( 'a sign-in cookie stops it', decide( array(), array(), array( 'wordpress_logged_in_abc' => 'x' ) ), false );
 check( 'a comment cookie stops it', decide( array(), array(), array( 'comment_author_abc' => 'x' ) ), false );
 check( 'a post-password cookie stops it', decide( array(), array(), array( 'wp-postpass_abc' => 'x' ) ), false );
-check( 'an analytics cookie does not', decide( array(), array(), array( '_ga' => 'x', '_fbp' => 'y', 'sbjs_session' => 'z' ) ), true );
-
-define( 'DONOTCACHEPAGE', true );
-check( 'a page that said DONOTCACHEPAGE is not', decide( array() ), false );
+check(
+	'an analytics cookie does not',
+	decide(
+		array(),
+		array(),
+		array(
+			'_ga'          => 'x',
+			'_fbp'         => 'y',
+			'sbjs_session' => 'z',
+		)
+	),
+	true
+);
 
 $GLOBALS['filters']['blueworx_guest_cache_allowed'] = function () {
 	return false;
 };
-check( 'a site can still say no with the filter', blueworx_guest_cache_allowed(), false );
+check( 'a site can still say no with the filter', decide( array() ), false );
 unset( $GLOBALS['filters'] );
+check( 'and without it the same page is cached', decide( array() ), true );
+
+// A page that says so late, while it is built, is caught as it is finished.
+check( 'a finished page with nothing against it is sent the header', blueworx_guest_cache_finish( 'page' ), 'page' );
+define( 'DONOTCACHEPAGE', true );
+check( 'a page that said DONOTCACHEPAGE is not cacheable', decide( array() ), false );
+check( 'and a finished page that said so late gets no header', blueworx_guest_cache_finish( 'page' ), 'page' );
 
 check( 'a page that already has a Cache-Control line is left alone', blueworx_guest_cache_has_cache_control( array( 'X-A: 1', 'cache-control: no-store, no-cache' ) ), true );
 check( 'no Cache-Control line means ours may go', blueworx_guest_cache_has_cache_control( array( 'X-A: 1', 'Content-Type: text/html' ) ), false );
 
-check( 'the header lets Varnish keep it for six hours and the browser for a minute', blueworx_guest_cache_control_value(), 'public, max-age=60, s-maxage=21600' );
+check( 'the header lets Varnish keep it for an hour and the browser not at all', blueworx_guest_cache_control_value(), 'public, max-age=0, s-maxage=3600' );
 $GLOBALS['filters']['blueworx_guest_cache_ttl'] = function () {
 	return 999999999;
 };
-check( 'the server lifetime is capped at a week', blueworx_guest_cache_ttl(), 604800 );
+check( 'the server lifetime is capped at twelve hours, before nonces expire', blueworx_guest_cache_ttl(), 43200 );
 unset( $GLOBALS['filters'] );
 
 check( 'the header goes out on template_redirect, last', hooked( 'template_redirect', 'blueworx_guest_cache_send' ), true );
