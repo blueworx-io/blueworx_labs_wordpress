@@ -15,10 +15,11 @@
  *   said "do not cache" (nocache_headers(), DONOTCACHEPAGE, its own Cache-Control).
  *
  * The page cache is emptied by the cache refresh (cache-refresh.php) when a
- * post, comment, menu, widget, theme, plugin or product stock changes, and this
+ * post, comment, menu, widget, theme or plugin changes, and this
  * only runs while that automatic refresh (cache_auto) is on. A change the
  * refresh cannot see (a plugin's own settings) shows once the lifetime, one
- * hour, is up. The visitor's own browser is not allowed to keep a page: it does
+ * hour, is up (a product's stock falling when an order is placed is one: a
+ * purge per order would empty the cache all day). The visitor's own browser is not allowed to keep a page: it does
  * not notice signing in, and would show the signed-out copy.
  *
  * Tracking tags (utm_*, fbclid and friends) do not stop a page being cached, but
@@ -278,17 +279,27 @@ function blueworx_guest_cache_allowed() {
  * @return string The page, unchanged.
  */
 function blueworx_guest_cache_finish( $buffer ) {
-	if ( headers_sent() || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || blueworx_guest_cache_has_cache_control( headers_list() ) ) {
-		return $buffer;
-	}
-
-	$status = http_response_code();
-
-	if ( false === $status || 200 === $status ) {
+	if ( blueworx_guest_cache_finish_wants_header( headers_sent(), headers_list(), http_response_code() ) ) {
 		header( 'Cache-Control: ' . blueworx_guest_cache_control_value() );
 	}
 
 	return $buffer;
+}
+
+/**
+ * Whether a finished page is still to be sent the cache header.
+ *
+ * @param bool      $headers_sent Whether output has already started.
+ * @param string[]  $headers      Header lines so far.
+ * @param int|false $status       Response status; false on the command line.
+ * @return bool False when the page said "do not cache" while it was built, or has gone out already.
+ */
+function blueworx_guest_cache_finish_wants_header( $headers_sent, $headers, $status ) {
+	if ( $headers_sent || ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) || blueworx_guest_cache_has_cache_control( $headers ) ) {
+		return false;
+	}
+
+	return false === $status || 200 === $status;
 }
 
 /**

@@ -384,15 +384,30 @@ if ( blueworx_feature_enabled( 'cache_auto' ) ) {
 		10,
 		2
 	);
-	foreach ( array( 'update_option_sidebars_widgets' ) as $blueworx_change_hook ) {
-		add_action(
-			$blueworx_change_hook,
-			static function () {
+	add_action(
+		'update_option_sidebars_widgets',
+		static function () {
+			blueworx_refresh_cache_on_site_change( 'widget change' );
+		}
+	);
+	// A widget already in place that is edited (a text or block widget) changes
+	// its own option, not the list of places, and the block widgets screen saves
+	// it over the REST API. Only a changed value fires this.
+	add_action(
+		'updated_option',
+		static function ( $option = '' ) {
+			if ( is_string( $option ) && 0 === strpos( $option, 'widget_' ) ) {
 				blueworx_refresh_cache_on_site_change( 'widget change' );
 			}
-		);
-	}
-	unset( $blueworx_change_hook );
+		}
+	);
+	// Editing the words of a comment that is already showing.
+	add_action(
+		'edit_comment',
+		static function () {
+			blueworx_refresh_cache_on_site_change( 'comment change' );
+		}
+	);
 	foreach ( array( 'activated_plugin', 'deactivated_plugin' ) as $blueworx_plugin_hook ) {
 		add_action(
 			$blueworx_plugin_hook,

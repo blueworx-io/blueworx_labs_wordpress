@@ -200,10 +200,13 @@ unset( $GLOBALS['filters'] );
 check( 'and without it the same page is cached', decide( array() ), true );
 
 // A page that says so late, while it is built, is caught as it is finished.
-check( 'a finished page with nothing against it is sent the header', blueworx_guest_cache_finish( 'page' ), 'page' );
+check( 'a finished page with nothing against it is sent the header', blueworx_guest_cache_finish_wants_header( false, array( 'Content-Type: text/html' ), 200 ), true );
+check( 'one that gave another Cache-Control while it was built is not', blueworx_guest_cache_finish_wants_header( false, array( 'Cache-Control: no-store' ), 200 ), false );
+check( 'one already sent is not', blueworx_guest_cache_finish_wants_header( true, array(), 200 ), false );
+check( 'one that turned into an error is not', blueworx_guest_cache_finish_wants_header( false, array(), 500 ), false );
 define( 'DONOTCACHEPAGE', true );
 check( 'a page that said DONOTCACHEPAGE is not cacheable', decide( array() ), false );
-check( 'and a finished page that said so late gets no header', blueworx_guest_cache_finish( 'page' ), 'page' );
+check( 'and a finished page that said so late gets no header', blueworx_guest_cache_finish_wants_header( false, array(), 200 ), false );
 
 check( 'a page that already has a Cache-Control line is left alone', blueworx_guest_cache_has_cache_control( array( 'X-A: 1', 'cache-control: no-store, no-cache' ) ), true );
 check( 'no Cache-Control line means ours may go', blueworx_guest_cache_has_cache_control( array( 'X-A: 1', 'Content-Type: text/html' ) ), false );

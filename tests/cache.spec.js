@@ -75,6 +75,44 @@ test.describe('BlueWorx cache screen', () => {
     }
   });
 
+  test('editing a widget that is already in place refreshes the cache', async ({ page }) => {
+    // Adding or moving a widget changes the list of places; editing one that is
+    // already there only changes its own option, and used to purge nothing.
+    await login(page);
+    const nonce = (await (await page.request.get('/wp-admin/admin-ajax.php?action=rest-nonce')).text()).trim();
+    const headers = { 'X-WP-Nonce': nonce };
+    const block = (text) => ({ raw: { content: `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->` } });
+
+    const created = await page.request.post('/wp-json/wp/v2/widgets', {
+      headers,
+      data: { id_base: 'block', sidebar: 'wp_inactive_widgets', instance: block('first') },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const widgetId = (await created.json()).id;
+
+    // Something else was the last refresh, so the next one is known by its reason.
+    const menu = await page.request.post('/wp-json/wp/v2/menus', { headers, data: { name: `bw-cache-widget-${Date.now()}` } });
+    expect(menu.ok(), await menu.text()).toBe(true);
+    const menuId = (await menu.json()).id;
+
+    try {
+      await page.goto(CACHE_PATH);
+      await expect(page.locator('.bw-dl').filter({ hasText: /Last refreshed/i })).toContainText(/menu/i);
+
+      const edited = await page.request.put(`/wp-json/wp/v2/widgets/${widgetId}`, {
+        headers,
+        data: { instance: block('second') },
+      });
+      expect(edited.ok(), await edited.text()).toBe(true);
+
+      await page.goto(CACHE_PATH);
+      await expect(page.locator('.bw-dl').filter({ hasText: /Last refreshed/i })).toContainText(/widget/i);
+    } finally {
+      await page.request.delete(`/wp-json/wp/v2/widgets/${widgetId}?force=true`, { headers });
+      await page.request.delete(`/wp-json/wp/v2/menus/${menuId}?force=true`, { headers });
+    }
+  });
+
   test('carries the design system, not the old form table', async ({ page }) => {
     await login(page);
     await page.goto(CACHE_PATH);
