@@ -1385,7 +1385,7 @@ function blueworx_slow_log_by_page( $days = 7, $limit = 10 ) {
  * @return void
  */
 function blueworx_speed_seed_options() {
-	foreach ( array( 'guest_cart_checks', 'surerank_link_checks', 'crawl_delay', 'weekly_cleanup', 'slow_log', 'speed_report' ) as $key ) {
+	foreach ( array( 'guest_page_cache', 'guest_cart_checks', 'surerank_link_checks', 'crawl_delay', 'weekly_cleanup', 'slow_log', 'speed_report' ) as $key ) {
 		if ( false === get_option( 'blueworx_feature_' . $key ) ) {
 			add_option( 'blueworx_feature_' . $key, blueworx_get_feature_default( $key ), '', true );
 		}

@@ -194,7 +194,7 @@ function blueworx_uninstall_site() {
 	delete_option( 'blueworx_missing_page_paused_until' );
 
 	// Speed defaults: the switches, settings, log, sample and weekly events.
-	foreach ( array( 'guest_cart_checks', 'surerank_link_checks', 'crawl_delay', 'weekly_cleanup', 'slow_log', 'speed_report' ) as $blueworx_speed_key ) {
+	foreach ( array( 'guest_page_cache', 'guest_cart_checks', 'surerank_link_checks', 'crawl_delay', 'weekly_cleanup', 'slow_log', 'speed_report' ) as $blueworx_speed_key ) {
 		delete_option( 'blueworx_feature_' . $blueworx_speed_key );
 	}
 

@@ -229,6 +229,7 @@ const FEATURE_SECTIONS = {
   weekly_cleanup: 'performance',
   slow_log: 'performance',
   speed_report: 'performance',
+  guest_page_cache: 'performance',
   menu_editor: 'admin_menu',
   admin_theme: 'appearance',
   admin_bar: 'appearance',
