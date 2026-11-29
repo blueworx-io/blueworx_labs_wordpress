@@ -401,11 +401,17 @@ if ( blueworx_feature_enabled( 'cache_auto' ) ) {
 			}
 		}
 	);
-	// Editing the words of a comment that is already showing.
+	// Editing the words of a comment that is already showing. One waiting for
+	// approval, or marked as spam, is seen by no visitor, and a status change
+	// has its own action above.
 	add_action(
 		'edit_comment',
-		static function () {
-			blueworx_refresh_cache_on_site_change( 'comment change' );
+		static function ( $comment_id = 0 ) {
+			$comment = get_comment( $comment_id );
+
+			if ( $comment && '1' === (string) $comment->comment_approved ) {
+				blueworx_refresh_cache_on_site_change( 'comment change' );
+			}
 		}
 	);
 	foreach ( array( 'activated_plugin', 'deactivated_plugin' ) as $blueworx_plugin_hook ) {

@@ -65,7 +65,7 @@ test.describe('BlueWorx cache screen', () => {
     try {
       await page.goto(CACHE_PATH);
 
-      const row = page.locator('.bw-dl').filter({ hasText: /Last refreshed/i });
+      const row = page.locator('.bw-dl dt', { hasText: /Last refreshed/i }).locator('xpath=following-sibling::dd[1]');
       await expect(row).toContainText(/ago/i);
       await expect(row).toContainText(/menu/i);
     } finally {
@@ -97,7 +97,7 @@ test.describe('BlueWorx cache screen', () => {
 
     try {
       await page.goto(CACHE_PATH);
-      await expect(page.locator('.bw-dl').filter({ hasText: /Last refreshed/i })).toContainText(/menu/i);
+      await expect(page.locator('.bw-dl dt', { hasText: /Last refreshed/i }).locator('xpath=following-sibling::dd[1]')).toContainText(/menu/i);
 
       const edited = await page.request.put(`/wp-json/wp/v2/widgets/${widgetId}`, {
         headers,
@@ -106,7 +106,7 @@ test.describe('BlueWorx cache screen', () => {
       expect(edited.ok(), await edited.text()).toBe(true);
 
       await page.goto(CACHE_PATH);
-      await expect(page.locator('.bw-dl').filter({ hasText: /Last refreshed/i })).toContainText(/widget/i);
+      await expect(page.locator('.bw-dl dt', { hasText: /Last refreshed/i }).locator('xpath=following-sibling::dd[1]')).toContainText(/widget/i);
     } finally {
       await page.request.delete(`/wp-json/wp/v2/widgets/${widgetId}?force=true`, { headers });
       await page.request.delete(`/wp-json/wp/v2/menus/${menuId}?force=true`, { headers });
