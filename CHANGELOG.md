@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.105.1] - 2026-12-01
+
+### Changed
+- Updated the page lock to the foundation's version 1.0.9. Pages lock the same way; the lock now reads hand-written HTML, SVG pictures and maths the way a browser does, so text beside them stays editable and nothing extra can slip into a locked section.
+
 ## [1.105.0] - 2026-11-29
 
 ### Added
