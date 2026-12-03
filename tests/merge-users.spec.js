@@ -122,6 +122,22 @@ test.describe('Merge users — the engine', () => {
     expect(fixture('inspect', kept, spare).kept.meta.sc_customer_ids).toEqual({ live: 'cus_spare' });
   });
 
+  test('a merge stops before deleting the spare when SureCart did not take the new email', () => {
+    const { kept, spare } = fixture('seed', 'surecart-sync-fails');
+
+    expect(fixture('run', kept, spare, 'kept')).toEqual({ error: 'merge_users_surecart_sync', started: true });
+    expect(fixture('inspect', kept, spare).spare, 'the spare is still there to try again').not.toBeNull();
+  });
+
+  test('a merge is not confirmed when the customer that would stay changed since the preview', () => {
+    const { kept, spare } = fixture('seed', 'surecart-none-buy');
+    fixture('buys', 'cus_spare');
+
+    expect(fixture('run', kept, spare, 'kept', 1, JSON.stringify({ live: 'cus_kept' }))).toEqual({ error: 'merge_users_surecart_changed' });
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+    expect(fixture('run', kept, spare, 'kept', 1, JSON.stringify({ live: 'cus_spare' })).ok, 'the customer now shown is accepted').toBe(true);
+  });
+
   test('a merge that stops part-way says so and leaves the spare as it was', () => {
     const { kept, spare } = fixture('seed');
     fixture('claim', 'merge-spare@example.invalid');
@@ -368,6 +384,21 @@ test.describe('Merge users — the screen', () => {
     const state = fixture('inspect', kept, spare);
     expect(state.spare, 'nothing was deleted').not.toBeNull();
     expect(state.spare.meta.sc_customer_ids, 'the link stays where it was').toEqual({ live: 'cus_spare' });
+  });
+
+  test('a stale preview is shown again when the customer that would stay changes', async ({ page }) => {
+    const { kept, spare } = fixture('seed', 'surecart-none-buy');
+    await login(page);
+
+    await page.goto(previewPath(spare, kept));
+    await expect(page.locator('.blueworx-merge-users__preview')).toContainText('cus_spare (not kept: neither customer has purchases');
+    fixture('buys', 'cus_spare');
+    await page.getByRole('button', { name: 'Merge accounts' }).click();
+
+    await expect(page.getByText('The merge did not happen.')).toBeVisible();
+    await expect(page.locator('.bw-admin')).toContainText('has changed since you looked at the preview');
+    await expect(page.locator('.blueworx-merge-users__preview'), 'the preview is shown again, with the new customer').toContainText('cus_kept (not kept: only cus_spare has purchases');
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
   });
 
   test('the preview names LearnDash groups and course access in words', async ({ page }) => {

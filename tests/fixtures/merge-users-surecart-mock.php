@@ -1,14 +1,17 @@
 <?php
 /**
  * Plugin Name: BlueWorx merge users SureCart test double
- * Description: Answers for SureCart on a test site, so a merge can be tried with customers that have, or have not, bought. Test fixture only.
+ * Description: Stands in for SureCart's models on a test site, so a merge can be tried with customers that have, or have not, bought. Test fixture only.
  *
  * Copied into mu-plugins by tests/fixtures/merge-users.php when it seeds a
- * SureCart case, and removed again by its cleanup. What it answers comes from
- * the merge_fixture_surecart option:
+ * SureCart case, and removed again by its cleanup. The plugin's own lookups run
+ * for real against these classes, shaped like SureCart's: a list comes back as
+ * a collection that reads "data" through __get() and has no __isset(). What
+ * they answer comes from the merge_fixture_surecart option:
  *
- *   purchases  Customer ID => number of purchases (missing means none).
- *   down       True when SureCart cannot be asked at all.
+ *   purchases   Customer ID => number of purchases (missing means none).
+ *   down        True when SureCart cannot be asked at all.
+ *   sync_fails  True when saving an account does not reach the customer's email.
  *
  * @package BlueWorxLabsTests
  */
@@ -16,54 +19,167 @@
 // A test double WordPress loads only on a test site.
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals
 
-/**
- * The scenario the fixture set up, or null when there is none.
- *
- * @return array|null Scenario.
- */
-function merge_fixture_surecart_scenario() {
-	$raw = get_option( 'merge_fixture_surecart', '' );
+namespace {
+	/**
+	 * The scenario the fixture set up, or null when there is none.
+	 *
+	 * @return array|null Scenario.
+	 */
+	function merge_fixture_surecart_scenario() {
+		$raw = get_option( 'merge_fixture_surecart', '' );
 
-	return is_string( $raw ) && '' !== $raw ? json_decode( $raw, true ) : null;
+		return is_string( $raw ) && '' !== $raw ? json_decode( $raw, true ) : null;
+	}
+
+	/**
+	 * The email each customer has, as SureCart would hold it.
+	 *
+	 * @return array Customer ID => email.
+	 */
+	function merge_fixture_surecart_emails() {
+		$raw = get_option( 'merge_fixture_surecart_emails', '' );
+
+		return is_string( $raw ) && '' !== $raw ? (array) json_decode( $raw, true ) : array();
+	}
+
+	// SureCart copies an account's email onto its customers when the account is saved.
+	add_action(
+		'profile_update',
+		static function ( $user_id ) {
+			$scenario = merge_fixture_surecart_scenario();
+
+			if ( null === $scenario || ! empty( $scenario['sync_fails'] ) ) {
+				return;
+			}
+
+			$ids    = get_user_meta( $user_id, 'sc_customer_ids', true );
+			$user   = get_userdata( $user_id );
+			$emails = merge_fixture_surecart_emails();
+
+			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+				$emails[ $id ] = $user->user_email;
+			}
+
+			update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
+		}
+	);
 }
 
-add_filter(
-	'blueworx_merge_users_surecart_has_purchases',
-	static function ( $short, $customer_id ) {
-		$scenario = merge_fixture_surecart_scenario();
+namespace SureCart\Models {
+	/**
+	 * A list as SureCart returns it: "data" through __get(), and no __isset().
+	 */
+	class Collection {
+		/**
+		 * The records.
+		 *
+		 * @var array
+		 */
+		private $items;
 
-		if ( null === $scenario ) {
-			return $short;
+		/**
+		 * Constructor.
+		 *
+		 * @param array $items Records.
+		 */
+		public function __construct( $items ) {
+			$this->items = $items;
 		}
 
-		if ( ! empty( $scenario['down'] ) ) {
-			return new WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
+		/**
+		 * Reads a property the way SureCart's collection does.
+		 *
+		 * @param string $name Property.
+		 * @return mixed
+		 */
+		public function __get( $name ) {
+			return 'data' === $name ? $this->items : null;
+		}
+	}
+
+	/**
+	 * A purchase query.
+	 */
+	class Purchase {
+		/**
+		 * Query arguments.
+		 *
+		 * @var array
+		 */
+		private $args = array();
+
+		/**
+		 * Starts a query.
+		 *
+		 * @param array $args Arguments.
+		 * @return Purchase
+		 */
+		public static function where( $args ) {
+			$query       = new self();
+			$query->args = $args;
+
+			return $query;
 		}
 
-		return ! empty( $scenario['purchases'][ $customer_id ] );
-	},
-	10,
-	2
-);
+		/**
+		 * Runs the query.
+		 *
+		 * @return Collection|\WP_Error
+		 */
+		public function paginate() {
+			$scenario = \merge_fixture_surecart_scenario();
 
-add_filter(
-	'blueworx_merge_users_surecart_customer',
-	static function ( $short, $customer_id ) {
-		$scenario = merge_fixture_surecart_scenario();
+			if ( ! empty( $scenario['down'] ) ) {
+				return new \WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
+			}
 
-		if ( null === $scenario ) {
-			return $short;
+			$customer = (string) ( $this->args['customer_ids'][0] ?? '' );
+
+			return new Collection( empty( $scenario['purchases'][ $customer ] ) ? array() : array( array( 'id' => 'pur_1' ) ) );
+		}
+	}
+
+	/**
+	 * A customer.
+	 */
+	class Customer {
+		/**
+		 * The customer's fields.
+		 *
+		 * @var array
+		 */
+		private $fields = array();
+
+		/**
+		 * Looks one up.
+		 *
+		 * @param string $id Customer ID.
+		 * @return Customer|\WP_Error
+		 */
+		public static function find( $id ) {
+			$scenario = \merge_fixture_surecart_scenario();
+
+			if ( ! empty( $scenario['down'] ) ) {
+				return new \WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
+			}
+
+			$emails          = \merge_fixture_surecart_emails();
+			$customer        = new self();
+			$customer->fields = array(
+				'id'    => $id,
+				'email' => $emails[ $id ] ?? 'old@example.invalid',
+			);
+
+			return $customer;
 		}
 
-		if ( ! empty( $scenario['down'] ) ) {
-			return new WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
+		/**
+		 * The customer as an array.
+		 *
+		 * @return array
+		 */
+		public function toArray() {
+			return $this->fields;
 		}
-
-		return array(
-			'id'    => $customer_id,
-			'email' => 'customer@example.invalid',
-		);
-	},
-	10,
-	2
-);
+	}
+}

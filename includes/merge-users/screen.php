@@ -741,6 +741,10 @@ function blueworx_merge_users_render_preview( $user_id, $kept_id, $spare_id, $se
 	$form .= '<input type="hidden" name="kept" value="' . esc_attr( (string) $kept->ID ) . '" />';
 	$form .= '<input type="hidden" name="spare" value="' . esc_attr( (string) $spare->ID ) . '" />';
 	$form .= '<input type="hidden" name="user" value="' . esc_attr( (string) $user_id ) . '" />';
+	// The customers the preview named, so the click only confirms those.
+	$shown = $plan['surecart'];
+	ksort( $shown );
+	$form .= '<input type="hidden" name="customers" value="' . esc_attr( (string) wp_json_encode( $shown ) ) . '" />';
 	$form .= wp_nonce_field( 'blueworx_merge_users_' . $kept->ID . '_' . $spare->ID, '_wpnonce', true, false );
 
 	$form .= blueworx_ds_radio_group(
@@ -835,7 +839,12 @@ function blueworx_merge_users_handle() {
 
 	$user_id    = isset( $_POST['user'] ) ? absint( $_POST['user'] ) : $kept;
 	$email_from = isset( $_POST['email_from'] ) && 'spare' === $_POST['email_from'] ? 'spare' : 'kept';
-	$result     = blueworx_merge_users_run( $kept, $spare, $email_from, get_current_user_id() );
+	$expected   = null;
+	$posted     = isset( $_POST['customers'] ) ? json_decode( sanitize_text_field( wp_unslash( $_POST['customers'] ) ), true ) : null; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified above.
+	if ( is_array( $posted ) ) {
+		$expected = array_map( 'strval', array_filter( $posted, 'is_scalar' ) );
+	}
+	$result = blueworx_merge_users_run( $kept, $spare, $email_from, get_current_user_id(), $expected );
 
 	if ( is_wp_error( $result ) ) {
 		$data    = $result->get_error_data();
@@ -850,6 +859,20 @@ function blueworx_merge_users_handle() {
 				'text'  => $result->get_error_message(),
 			)
 		);
+
+		// A changed customer needs a fresh look at the preview, not the first step.
+		if ( 'merge_users_surecart_changed' === $result->get_error_code() && get_userdata( $user_id ) && in_array( $user_id, array( $kept, $spare ), true ) ) {
+			wp_safe_redirect(
+				blueworx_merge_users_url(
+					array(
+						'user'  => $user_id,
+						'other' => $user_id === $kept ? $spare : $kept,
+						'keep'  => $user_id === $kept ? 'this' : 'other',
+					)
+				)
+			);
+			exit;
+		}
 
 		wp_safe_redirect( blueworx_merge_users_url( array( 'user' => get_userdata( $user_id ) ? $user_id : $kept ) ) );
 		exit;

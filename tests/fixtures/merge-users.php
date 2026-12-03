@@ -19,6 +19,7 @@
  *   claim <email>                           Gives a third account that address, straight in the table.
  *   inspect <kept> <spare>                  Prints the state both accounts are in.
  *   placeholder <id>                        Gives an account the address a half-finished merge leaves.
+ *   buys <customer>                         Makes a SureCart customer have a purchase, as if they bought in another tab.
  *   delete <id>                             Deletes one account, as another tab would.
  *   feature <on|off>                        Switches the function on or off.
  *   cleanup                                 Removes every merge_* account, post and test table.
@@ -104,6 +105,7 @@ function merge_fixture_cleanup() {
 
 	// The SureCart stand-in goes with the accounts it was set up for.
 	delete_option( 'merge_fixture_surecart' );
+	delete_option( 'merge_fixture_surecart_emails' );
 	$mock = WP_CONTENT_DIR . '/mu-plugins/merge-users-surecart-mock.php';
 	if ( is_file( $mock ) ) {
 		unlink( $mock );
@@ -196,6 +198,10 @@ if ( 'seed' === $command ) {
 			'only_spare' => true,
 		),
 		'surecart-email-up'   => array( 'only_spare' => true ),
+		'surecart-sync-fails' => array(
+			'sync_fails' => true,
+			'only_spare' => true,
+		),
 	);
 
 	if ( isset( $surecart_cases[ $variant ] ) ) {
@@ -465,7 +471,9 @@ if ( 'run' === $command ) {
 		get_comment( $comment_id );
 	}
 
-	$result = blueworx_merge_users_run( (int) $argv[3], (int) $argv[4], (string) $argv[5], $actor );
+	// A seventh argument is the customers the person was shown, as JSON.
+	$expected = isset( $argv[7] ) ? json_decode( $argv[7], true ) : null;
+	$result   = blueworx_merge_users_run( (int) $argv[3], (int) $argv[4], (string) $argv[5], $actor, $expected );
 
 	if ( is_wp_error( $result ) ) {
 		$data = $result->get_error_data();
@@ -500,6 +508,14 @@ if ( 'claim' === $command ) {
 	$wpdb->update( $wpdb->users, array( 'user_email' => (string) $argv[3] ), array( 'ID' => $third ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	clean_user_cache( $third );
 	echo wp_json_encode( array( 'third' => $third ) ) . "\n";
+	exit( 0 );
+}
+
+if ( 'buys' === $command ) {
+	$scenario                                = json_decode( (string) get_option( 'merge_fixture_surecart', '{}' ), true );
+	$scenario['purchases'][ (string) $argv[3] ] = 1;
+	update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
+	echo "ok\n";
 	exit( 0 );
 }
 

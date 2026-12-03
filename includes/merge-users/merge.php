@@ -143,15 +143,24 @@ function blueworx_merge_users_surecart_has_purchases( $customer_id, $mode ) {
 				'page'     => 1,
 			)
 		);
+
+		if ( is_wp_error( $found ) ) {
+			return $found;
+		}
+
+		// SureCart's collection hands "data" out through __get() and has no
+		// __isset(), so empty() or isset() on it always say "nothing". Read it
+		// straight, and refuse to guess if it is not a list.
+		$list = is_object( $found ) ? $found->data : ( is_array( $found ) ? ( $found['data'] ?? null ) : null );
 	} catch ( \Throwable $error ) {
 		return new WP_Error( 'merge_users_surecart_error', wp_strip_all_tags( $error->getMessage() ) );
 	}
 
-	if ( is_wp_error( $found ) ) {
-		return $found;
+	if ( ! is_array( $list ) ) {
+		return new WP_Error( 'merge_users_surecart_error', __( 'SureCart gave an answer that could not be read.', 'blueworx-labs-wordpress' ) );
 	}
 
-	$known[ $mode . '|' . $customer_id ] = ! empty( $found->data );
+	$known[ $mode . '|' . $customer_id ] = count( $list ) > 0;
 
 	return $known[ $mode . '|' . $customer_id ];
 }
@@ -317,6 +326,47 @@ function blueworx_merge_users_surecart_ready( $plan, $email_from ) {
 					__( 'The email on SureCart customer %s would change, and SureCart could not be asked. Try again in a minute. Nothing has been changed.', 'blueworx-labs-wordpress' ),
 					$customer_id
 				)
+			);
+		}
+	}
+
+	return true;
+}
+
+/**
+ * Checks SureCart took the kept account's email after the save.
+ *
+ * SureCart's own hook ignores a failed update, so the save looks fine either
+ * way. Each customer the kept account ends with is asked what address it has now.
+ * Anything but the kept account's address is a failure, and the merge stops
+ * before the spare is deleted.
+ *
+ * @param array $customers Customer IDs by mode.
+ * @param int   $kept_id   Kept account.
+ * @return true|WP_Error True when every customer has the address.
+ */
+function blueworx_merge_users_surecart_synced( $customers, $kept_id ) {
+	clean_user_cache( $kept_id );
+	$email = get_userdata( $kept_id )->user_email;
+
+	foreach ( $customers as $mode => $customer_id ) {
+		$customer = blueworx_merge_users_surecart_customer( $customer_id, $mode );
+
+		if ( null === $customer ) {
+			continue;
+		}
+
+		$theirs = is_array( $customer ) ? (string) ( $customer['email'] ?? '' ) : '';
+
+		if ( is_wp_error( $customer ) || '' === $theirs || 0 !== strcasecmp( $theirs, $email ) ) {
+			return new WP_Error(
+				'merge_users_surecart_sync',
+				sprintf(
+					/* translators: %s: SureCart customer ID. */
+					__( 'Everything else moved across, but SureCart did not take the new email for customer %s. Nothing has been deleted, so it is safe to try again once SureCart is answering.', 'blueworx-labs-wordpress' ),
+					$customer_id
+				),
+				array( 'started' => true )
 			);
 		}
 	}
@@ -744,9 +794,10 @@ function blueworx_merge_users_preview( $kept_id, $spare_id ) {
  * @param int    $spare_id   Account to delete.
  * @param string $email_from Which email the kept account ends with: 'kept' or 'spare'.
  * @param int    $actor_id   Person running the merge.
+ * @param array  $expected   Customer IDs by mode the person was shown in the preview, or null when not asked.
  * @return array|WP_Error What was applied (as blueworx_merge_users_preview()), or why not.
  */
-function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id ) {
+function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id, $expected = null ) {
 	global $wpdb;
 
 	$check = blueworx_merge_users_check( $kept_id, $spare_id, $actor_id );
@@ -758,6 +809,22 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id )
 	$applied = blueworx_merge_users_preview( $kept_id, $spare_id );
 	$kept    = $applied['kept'];
 	$spare   = $applied['spare'];
+
+	// Which customer stays can change between the preview and the click, if
+	// one of them buys something. The confirmation was for the one shown.
+	if ( is_array( $expected ) ) {
+		$shown = $expected;
+		$now   = $applied['surecart'];
+		ksort( $shown );
+		ksort( $now );
+
+		if ( $shown !== $now ) {
+			return new WP_Error(
+				'merge_users_surecart_changed',
+				__( 'The SureCart customer that would be kept has changed since you looked at the preview, because one of them has made a purchase. Nothing has been changed. Check the preview again.', 'blueworx-labs-wordpress' )
+			);
+		}
+	}
 
 	// Before anything moves: if a customer's email would change, SureCart has to
 	// be there to hear it.
@@ -829,7 +896,9 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id )
 	// spare's address until then, and receipts would keep going there.
 	$moved_customer = array_diff_assoc( $applied['surecart'], $applied['surecart_before'] );
 
-	if ( count( $update ) > 1 || $moved_customer ) {
+	// A customer the kept account already had is saved too, so a retry after
+	// SureCart missed an update tells it again.
+	if ( count( $update ) > 1 || $moved_customer || $applied['surecart'] ) {
 		add_filter( 'send_email_change_email', '__return_false' );
 		add_filter( 'send_password_change_email', '__return_false' );
 		$updated = wp_update_user( wp_slash( $update ) );
@@ -852,6 +921,12 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id )
 				array( 'started' => true )
 			);
 		}
+	}
+
+	$synced = blueworx_merge_users_surecart_synced( $applied['surecart'], $kept->ID );
+
+	if ( is_wp_error( $synced ) ) {
+		return $synced;
 	}
 
 	// The spare's own record of earlier merges comes too, so the history of
