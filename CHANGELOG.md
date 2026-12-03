@@ -13,6 +13,7 @@ versioning.
   - If a customer's email would change with the merge and SureCart cannot be asked, the merge stops before anything is moved, so no account is left half-merged. A site without SureCart is never held up by this.
   - The merge stops, before the spare is deleted, if SureCart did not take the new email on a customer.
   - If SureCart does not take the new email, both accounts get their own addresses back, so a retry starts clean and the merge log keeps the real ones. A merge that changes no customer's email never depends on SureCart.
+  - A customer SureCart has not confirmed is remembered from before anything moves until the check passes, so a retry (even one that keeps the other account, or after a failed save) asks SureCart again before deleting anything. If the check fails after SureCart took the new address, it is told the original one back.
   - A confirmation page opened before this change (with no customer shown on it) is not accepted; the preview is shown again.
   - If a customer buys something between the preview and the click, so a different customer would stay, the merge does not go ahead and the preview is shown again.
   - This is the same change as Enhance 2.31.0, for sites that run the plugin instead of the theme (such as WSO).

@@ -12,6 +12,7 @@
  *   purchases   Customer ID => number of purchases (missing means none).
  *   down        True when SureCart cannot be asked at all.
  *   sync_fails  True when saving an account does not reach the customer's email.
+ *   down_after_save  True when SureCart takes an email update, then stops answering.
  *
  * @package BlueWorxLabsTests
  */
@@ -42,6 +43,16 @@ namespace {
 		return is_string( $raw ) && '' !== $raw ? (array) json_decode( $raw, true ) : array();
 	}
 
+	/**
+	 * Whether SureCart is not answering right now.
+	 *
+	 * @param array|null $scenario The scenario.
+	 * @return bool
+	 */
+	function merge_fixture_surecart_is_down( $scenario ) {
+		return ! empty( $scenario['down'] ) || ( ! empty( $scenario['down_after_save'] ) && get_option( 'merge_fixture_surecart_saved' ) );
+	}
+
 	// SureCart copies an account's email onto its customers when the account is saved.
 	add_action(
 		'profile_update',
@@ -51,6 +62,8 @@ namespace {
 			if ( null === $scenario || ! empty( $scenario['sync_fails'] ) ) {
 				return;
 			}
+
+			update_option( 'merge_fixture_surecart_saved', '1', false );
 
 			$ids    = get_user_meta( $user_id, 'sc_customer_ids', true );
 			$user   = get_userdata( $user_id );
@@ -129,7 +142,7 @@ namespace SureCart\Models {
 		public function paginate() {
 			$scenario = \merge_fixture_surecart_scenario();
 
-			if ( ! empty( $scenario['down'] ) ) {
+			if ( merge_fixture_surecart_is_down( $scenario ) ) {
 				return new \WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
 			}
 
@@ -159,7 +172,7 @@ namespace SureCart\Models {
 		public static function find( $id ) {
 			$scenario = \merge_fixture_surecart_scenario();
 
-			if ( ! empty( $scenario['down'] ) ) {
+			if ( merge_fixture_surecart_is_down( $scenario ) ) {
 				return new \WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
 			}
 

@@ -107,6 +107,7 @@ function merge_fixture_cleanup() {
 	// The SureCart stand-in goes with the accounts it was set up for.
 	delete_option( 'merge_fixture_surecart' );
 	delete_option( 'merge_fixture_surecart_emails' );
+	delete_option( 'merge_fixture_surecart_saved' );
 	$mock = WP_CONTENT_DIR . '/mu-plugins/merge-users-surecart-mock.php';
 	if ( is_file( $mock ) ) {
 		unlink( $mock );
@@ -202,6 +203,11 @@ if ( 'seed' === $command ) {
 		'surecart-kept-only-down'  => array(
 			'down'      => true,
 			'only_kept' => true,
+		),
+		'surecart-kept-owns'       => array( 'only_kept' => true ),
+		'surecart-kept-late-down'  => array(
+			'down_after_save' => true,
+			'only_kept'       => true,
 		),
 		'surecart-kept-sync-fails' => array(
 			'sync_fails' => true,
@@ -587,6 +593,11 @@ if ( 'inspect' === $command ) {
 			'posts'    => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_author = %d AND post_title LIKE %s", $id, $wpdb->esc_like( 'merge_fixture' ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			'comments' => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE user_id = %d AND comment_content = 'merge_fixture comment'", $id ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		);
+	}
+
+	// What SureCart holds for each customer, when the test stand-in is there.
+	if ( function_exists( 'merge_fixture_surecart_emails' ) ) {
+		$out['sc_emails'] = merge_fixture_surecart_emails();
 	}
 
 	$table = $wpdb->prefix . 'learndash_user_activity';

@@ -307,16 +307,25 @@ function blueworx_merge_users_surecart_ready( $plan, $email_from ) {
 		$email_from = 'kept';
 	}
 
-	$final   = 'spare' === $email_from ? $spare->user_email : $kept->user_email;
-	$pending = get_user_meta( $kept->ID, 'blueworx_merge_sync_pending', true );
-	$pending = is_array( $pending ) ? $pending : array();
-	$tell    = array();
+	$final = 'spare' === $email_from ? $spare->user_email : $kept->user_email;
+	$tell  = array();
+
+	// Customers an earlier try never confirmed. The note sits on whichever
+	// account was being kept then, so a retry that swaps the two reads both.
+	$pending = array();
+	foreach ( array( $kept->ID, $spare->ID ) as $account_id ) {
+		$noted = get_user_meta( $account_id, 'blueworx_merge_sync_pending', true );
+
+		foreach ( is_array( $noted ) ? $noted : array() as $mode => $customer_id ) {
+			$pending[ $mode ][] = $customer_id;
+		}
+	}
 
 	foreach ( $plan['surecart'] as $mode => $customer_id ) {
 		$from_spare = ( $plan['surecart_before'][ $mode ] ?? null ) !== $customer_id;
 		$now        = $from_spare ? $spare->user_email : $kept->user_email;
 
-		if ( $now === $final && ( $pending[ $mode ] ?? null ) !== $customer_id ) {
+		if ( $now === $final && ! in_array( $customer_id, $pending[ $mode ] ?? array(), true ) ) {
 			continue;
 		}
 
@@ -843,6 +852,13 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id, 
 	$kept_email  = $kept->user_email;
 	$spare_email = $spare->user_email;
 
+	// Written down before anything moves, and only cleared once SureCart is
+	// confirmed to have the address. Any stop in between, however it happens,
+	// makes the next try ask SureCart again instead of trusting what moved.
+	if ( $ready ) {
+		update_user_meta( $kept->ID, 'blueworx_merge_sync_pending', $ready );
+	}
+
 	if ( function_exists( 'blueworx_merge_users_learndash' ) ) {
 		blueworx_merge_users_learndash( $kept->ID, $spare->ID );
 	}
@@ -940,12 +956,22 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id, 
 		$wpdb->update( $wpdb->users, array( 'user_email' => $spare_email ), array( 'ID' => $spare->ID ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		clean_user_cache( $kept->ID );
 		clean_user_cache( $spare->ID );
-		update_user_meta( $kept->ID, 'blueworx_merge_sync_pending', $ready );
+
+		// SureCart may have taken the new address before the check failed. Saving
+		// the kept account again, with its own address, tells it the old one
+		// back. If SureCart is still not answering, the note above makes the
+		// next try do it.
+		add_filter( 'send_email_change_email', '__return_false' );
+		add_filter( 'send_password_change_email', '__return_false' );
+		wp_update_user( array( 'ID' => $kept->ID ) );
+		remove_filter( 'send_email_change_email', '__return_false' );
+		remove_filter( 'send_password_change_email', '__return_false' );
 
 		return $synced;
 	}
 
 	delete_user_meta( $kept->ID, 'blueworx_merge_sync_pending' );
+	delete_user_meta( $spare->ID, 'blueworx_merge_sync_pending' );
 
 	// The spare's own record of earlier merges comes too, so the history of
 	// who was folded into whom survives however many merges it took.
