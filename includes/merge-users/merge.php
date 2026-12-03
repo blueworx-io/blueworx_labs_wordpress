@@ -289,12 +289,13 @@ function blueworx_merge_users_surecart_plan( $kept_id, $spare_id ) {
  * SureCart is told the new address when the kept account is saved, after the
  * rest has been moved. If it could not be reached then, the merge would stop
  * part-way, so this asks first, for each customer whose address would change,
- * and refuses while nothing has been touched. A site without SureCart has
- * nobody to tell, so it never stops here.
+ * and refuses while nothing has been touched. A customer an earlier try could
+ * not tell is asked about again. A merge that changes no customer's address
+ * never depends on SureCart, and a site without SureCart has nobody to tell.
  *
  * @param array  $plan       From blueworx_merge_users_preview().
  * @param string $email_from Which email the kept account ends with: 'kept' or 'spare'.
- * @return true|WP_Error True when the merge may go on.
+ * @return array|WP_Error The customers (IDs by mode) that must hear the kept account's address, or why not.
  */
 function blueworx_merge_users_surecart_ready( $plan, $email_from ) {
 	$kept  = $plan['kept'];
@@ -306,15 +307,20 @@ function blueworx_merge_users_surecart_ready( $plan, $email_from ) {
 		$email_from = 'kept';
 	}
 
-	$final = 'spare' === $email_from ? $spare->user_email : $kept->user_email;
+	$final   = 'spare' === $email_from ? $spare->user_email : $kept->user_email;
+	$pending = get_user_meta( $kept->ID, 'blueworx_merge_sync_pending', true );
+	$pending = is_array( $pending ) ? $pending : array();
+	$tell    = array();
 
 	foreach ( $plan['surecart'] as $mode => $customer_id ) {
 		$from_spare = ( $plan['surecart_before'][ $mode ] ?? null ) !== $customer_id;
 		$now        = $from_spare ? $spare->user_email : $kept->user_email;
 
-		if ( $now === $final ) {
+		if ( $now === $final && ( $pending[ $mode ] ?? null ) !== $customer_id ) {
 			continue;
 		}
+
+		$tell[ $mode ] = $customer_id;
 
 		$customer = blueworx_merge_users_surecart_customer( $customer_id, $mode );
 
@@ -330,14 +336,14 @@ function blueworx_merge_users_surecart_ready( $plan, $email_from ) {
 		}
 	}
 
-	return true;
+	return $tell;
 }
 
 /**
  * Checks SureCart took the kept account's email after the save.
  *
  * SureCart's own hook ignores a failed update, so the save looks fine either
- * way. Each customer the kept account ends with is asked what address it has now.
+ * way. Each customer that was to be told is asked what address it has now.
  * Anything but the kept account's address is a failure, and the merge stops
  * before the spare is deleted.
  *
@@ -834,6 +840,9 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id, 
 		return $ready;
 	}
 
+	$kept_email  = $kept->user_email;
+	$spare_email = $spare->user_email;
+
 	if ( function_exists( 'blueworx_merge_users_learndash' ) ) {
 		blueworx_merge_users_learndash( $kept->ID, $spare->ID );
 	}
@@ -896,9 +905,7 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id, 
 	// spare's address until then, and receipts would keep going there.
 	$moved_customer = array_diff_assoc( $applied['surecart'], $applied['surecart_before'] );
 
-	// A customer the kept account already had is saved too, so a retry after
-	// SureCart missed an update tells it again.
-	if ( count( $update ) > 1 || $moved_customer || $applied['surecart'] ) {
+	if ( count( $update ) > 1 || $moved_customer || $ready ) {
 		add_filter( 'send_email_change_email', '__return_false' );
 		add_filter( 'send_password_change_email', '__return_false' );
 		$updated = wp_update_user( wp_slash( $update ) );
@@ -923,11 +930,22 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id, 
 		}
 	}
 
-	$synced = blueworx_merge_users_surecart_synced( $applied['surecart'], $kept->ID );
+	$synced = $ready ? blueworx_merge_users_surecart_synced( $ready, $kept->ID ) : true;
 
 	if ( is_wp_error( $synced ) ) {
+		// Both addresses go back as they were, so a retry starts from the same
+		// place and the log records the real ones. The customers still to be
+		// told are remembered, since a retry may no longer see an address change.
+		$wpdb->update( $wpdb->users, array( 'user_email' => $kept_email ), array( 'ID' => $kept->ID ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->update( $wpdb->users, array( 'user_email' => $spare_email ), array( 'ID' => $spare->ID ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		clean_user_cache( $kept->ID );
+		clean_user_cache( $spare->ID );
+		update_user_meta( $kept->ID, 'blueworx_merge_sync_pending', $ready );
+
 		return $synced;
 	}
+
+	delete_user_meta( $kept->ID, 'blueworx_merge_sync_pending' );
 
 	// The spare's own record of earlier merges comes too, so the history of
 	// who was folded into whom survives however many merges it took.

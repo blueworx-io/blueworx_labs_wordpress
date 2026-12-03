@@ -19,6 +19,7 @@
  *   claim <email>                           Gives a third account that address, straight in the table.
  *   inspect <kept> <spare>                  Prints the state both accounts are in.
  *   placeholder <id>                        Gives an account the address a half-finished merge leaves.
+ *   scenario <key> <json>                   Changes one thing SureCart answers, e.g. sync_fails false.
  *   buys <customer>                         Makes a SureCart customer have a purchase, as if they bought in another tab.
  *   delete <id>                             Deletes one account, as another tab would.
  *   feature <on|off>                        Switches the function on or off.
@@ -183,22 +184,30 @@ if ( 'seed' === $command ) {
 	// "down" is SureCart not answering; "only_spare" leaves the kept account
 	// without a customer, so nothing clashes.
 	$surecart_cases = array(
-		'surecart-both'       => array(
+		'surecart-both'            => array(
 			'purchases' => array(
 				'cus_kept'  => 1,
 				'cus_spare' => 2,
 			),
 		),
-		'surecart-spare-buys' => array( 'purchases' => array( 'cus_spare' => 2 ) ),
-		'surecart-kept-buys'  => array( 'purchases' => array( 'cus_kept' => 3 ) ),
-		'surecart-none-buy'   => array( 'purchases' => array() ),
-		'surecart-both-down'  => array( 'down' => true ),
-		'surecart-email-down' => array(
+		'surecart-spare-buys'      => array( 'purchases' => array( 'cus_spare' => 2 ) ),
+		'surecart-kept-buys'       => array( 'purchases' => array( 'cus_kept' => 3 ) ),
+		'surecart-none-buy'        => array( 'purchases' => array() ),
+		'surecart-both-down'       => array( 'down' => true ),
+		'surecart-email-down'      => array(
 			'down'       => true,
 			'only_spare' => true,
 		),
-		'surecart-email-up'   => array( 'only_spare' => true ),
-		'surecart-sync-fails' => array(
+		'surecart-email-up'        => array( 'only_spare' => true ),
+		'surecart-kept-only-down'  => array(
+			'down'      => true,
+			'only_kept' => true,
+		),
+		'surecart-kept-sync-fails' => array(
+			'sync_fails' => true,
+			'only_kept'  => true,
+		),
+		'surecart-sync-fails'      => array(
 			'sync_fails' => true,
 			'only_spare' => true,
 		),
@@ -206,6 +215,10 @@ if ( 'seed' === $command ) {
 
 	if ( isset( $surecart_cases[ $variant ] ) ) {
 		$case = $surecart_cases[ $variant ];
+
+		if ( ! empty( $case['only_kept'] ) ) {
+			delete_user_meta( $spare, 'sc_customer_ids' );
+		}
 
 		if ( empty( $case['only_spare'] ) ) {
 			update_user_meta( $kept, 'sc_customer_ids', array( 'live' => 'cus_kept' ) );
@@ -512,8 +525,16 @@ if ( 'claim' === $command ) {
 }
 
 if ( 'buys' === $command ) {
-	$scenario                                = json_decode( (string) get_option( 'merge_fixture_surecart', '{}' ), true );
+	$scenario                                   = json_decode( (string) get_option( 'merge_fixture_surecart', '{}' ), true );
 	$scenario['purchases'][ (string) $argv[3] ] = 1;
+	update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
+	echo "ok\n";
+	exit( 0 );
+}
+
+if ( 'scenario' === $command ) {
+	$scenario                      = json_decode( (string) get_option( 'merge_fixture_surecart', '{}' ), true );
+	$scenario[ (string) $argv[3] ] = json_decode( (string) $argv[4], true );
 	update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
 	echo "ok\n";
 	exit( 0 );

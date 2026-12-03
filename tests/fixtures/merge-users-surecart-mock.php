@@ -163,8 +163,8 @@ namespace SureCart\Models {
 				return new \WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
 			}
 
-			$emails          = \merge_fixture_surecart_emails();
-			$customer        = new self();
+			$emails           = \merge_fixture_surecart_emails();
+			$customer         = new self();
 			$customer->fields = array(
 				'id'    => $id,
 				'email' => $emails[ $id ] ?? 'old@example.invalid',
@@ -178,7 +178,7 @@ namespace SureCart\Models {
 		 *
 		 * @return array
 		 */
-		public function toArray() {
+		public function toArray() { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.MethodNameInvalid -- SureCart's own name for it.
 			return $this->fields;
 		}
 	}

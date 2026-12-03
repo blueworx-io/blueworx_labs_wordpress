@@ -844,6 +844,30 @@ function blueworx_merge_users_handle() {
 	if ( is_array( $posted ) ) {
 		$expected = array_map( 'strval', array_filter( $posted, 'is_scalar' ) );
 	}
+
+	// A form drawn before this check existed carries no customers, so it was
+	// never confirmed against them. Show the preview again.
+	if ( null === $expected && get_userdata( $user_id ) && in_array( $user_id, array( $kept, $spare ), true ) ) {
+		blueworx_merge_users_set_notice(
+			array(
+				'tone'  => 'warning',
+				'title' => __( 'The merge did not happen.', 'blueworx-labs-wordpress' ),
+				'text'  => __( 'This page was out of date. Check the preview again, then confirm.', 'blueworx-labs-wordpress' ),
+			)
+		);
+
+		wp_safe_redirect(
+			blueworx_merge_users_url(
+				array(
+					'user'  => $user_id,
+					'other' => $user_id === $kept ? $spare : $kept,
+					'keep'  => $user_id === $kept ? 'this' : 'other',
+				)
+			)
+		);
+		exit;
+	}
+
 	$result = blueworx_merge_users_run( $kept, $spare, $email_from, get_current_user_id(), $expected );
 
 	if ( is_wp_error( $result ) ) {
