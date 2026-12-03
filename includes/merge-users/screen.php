@@ -669,6 +669,23 @@ function blueworx_merge_users_render_preview( $user_id, $kept_id, $spare_id, $se
 		$surecart[] = $id . ( 'live' === $mode ? '' : ' (' . $mode . ')' );
 	}
 
+	// Which customer stays, and why, in a sentence a person can follow.
+	$left_behind = array();
+	foreach ( $plan['surecart_left_behind'] as $mode => $id ) {
+		$why = $plan['surecart_reasons'][ $mode ] ?? '';
+
+		if ( 'spare_bought' === $why ) {
+			/* translators: 1: SureCart customer ID left behind, 2: customer ID kept. */
+			$left_behind[] = sprintf( __( '%1$s (not kept: only %2$s has purchases, and SureCart cannot move them)', 'blueworx-labs-wordpress' ), $id, $plan['surecart'][ $mode ] );
+		} elseif ( 'kept_bought' === $why ) {
+			/* translators: 1: SureCart customer ID left behind, 2: customer ID kept. */
+			$left_behind[] = sprintf( __( '%1$s (not kept: only %2$s has purchases)', 'blueworx-labs-wordpress' ), $id, $plan['surecart'][ $mode ] );
+		} else {
+			/* translators: 1: SureCart customer ID left behind, 2: customer ID kept. */
+			$left_behind[] = sprintf( __( '%1$s (not kept: neither customer has purchases, so the one on the kept account, %2$s, stays)', 'blueworx-labs-wordpress' ), $id, $plan['surecart'][ $mode ] );
+		}
+	}
+
 	$rows = array(
 		__( 'Keeping', 'blueworx-labs-wordpress' )         => esc_html( blueworx_merge_users_label( $kept ) ),
 		__( 'Deleting', 'blueworx-labs-wordpress' )        => esc_html( blueworx_merge_users_label( $spare ) ),
@@ -680,6 +697,10 @@ function blueworx_merge_users_render_preview( $user_id, $kept_id, $spare_id, $se
 		__( 'LearnDash progress taken from the spare', 'blueworx-labs-wordpress' ) => $list( array_map( 'blueworx_merge_users_course_label', $plan['courses_progress_from_spare'] ) ),
 		__( 'SureCart customer afterwards', 'blueworx-labs-wordpress' ) => $list( $surecart ),
 	);
+
+	if ( $left_behind ) {
+		$rows[ __( 'SureCart customer left unlinked', 'blueworx-labs-wordpress' ) ] = $list( $left_behind );
+	}
 
 	if ( in_array( 'administrator', $plan['roles_added'], true ) ) {
 		echo blueworx_ds_notice( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The design system helpers escape everything they emit.

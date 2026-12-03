@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.106.0] - 2026-12-03
+
+### Added
+- **Merge accounts: two accounts that each have a SureCart customer can now be merged** when only one of those customers has purchases. SureCart cannot move purchases from one customer to another, so the customer with purchases is the one kept, and the preview says which it is and which stays in SureCart without a link. If neither has purchases, the kept account's own customer stays.
+  - If both customers have purchases, the merge is still refused, now with a plain reason, and the links to open each customer in SureCart stay.
+  - If SureCart cannot say which customer has purchases, the merge is refused before anything changes.
+  - If a customer's email would change with the merge and SureCart cannot be asked, the merge stops before anything is moved, so no account is left half-merged. A site without SureCart is never held up by this.
+  - This is the same change as Enhance 2.31.0, for sites that run the plugin instead of the theme (such as WSO).
+
 ## [1.105.1] - 2026-12-01
 
 ### Changed

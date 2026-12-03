@@ -9,9 +9,12 @@
  * Usage: php merge-users.php /absolute/path/to/wp-load.php <command> [args]
  *
  *   seed [variant]                          Prints {"kept":id,"spare":id}. Variants:
- *                                           surecart-both, surecart-empty, support,
- *                                           readonly-kept, manager, no-url, cpt,
- *                                           admin-spare, learndash.
+ *                                           surecart-both (both have bought), surecart-empty,
+ *                                           surecart-spare-buys, surecart-kept-buys,
+ *                                           surecart-none-buy, surecart-both-down,
+ *                                           surecart-email-down, surecart-email-up,
+ *                                           support, readonly-kept, manager, no-url,
+ *                                           cpt, admin-spare, learndash.
  *   run <kept> <spare> <kept|spare> [actor] Prints {"ok":true} or {"error":code}.
  *   claim <email>                           Gives a third account that address, straight in the table.
  *   inspect <kept> <spare>                  Prints the state both accounts are in.
@@ -99,6 +102,13 @@ function merge_fixture_cleanup() {
 
 	$wpdb->query( "DELETE FROM {$wpdb->comments} WHERE comment_content = 'merge_fixture comment'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 
+	// The SureCart stand-in goes with the accounts it was set up for.
+	delete_option( 'merge_fixture_surecart' );
+	$mock = WP_CONTENT_DIR . '/mu-plugins/merge-users-surecart-mock.php';
+	if ( is_file( $mock ) ) {
+		unlink( $mock );
+	}
+
 	// Only ever the fixture's own: a site with LearnDash keeps its tables.
 	if ( ! defined( 'LEARNDASH_VERSION' ) ) {
 		foreach ( merge_fixture_tables() as $table ) {
@@ -167,8 +177,40 @@ if ( 'seed' === $command ) {
 	);
 	add_user_meta( $spare, 'blueworx_merge_log', array( 'spare_login' => 'merge_older' ) );
 
-	if ( 'surecart-both' === $variant ) {
-		update_user_meta( $kept, 'sc_customer_ids', array( 'live' => 'cus_kept' ) );
+	// What SureCart says about each customer, for the variants that need it.
+	// "down" is SureCart not answering; "only_spare" leaves the kept account
+	// without a customer, so nothing clashes.
+	$surecart_cases = array(
+		'surecart-both'       => array(
+			'purchases' => array(
+				'cus_kept'  => 1,
+				'cus_spare' => 2,
+			),
+		),
+		'surecart-spare-buys' => array( 'purchases' => array( 'cus_spare' => 2 ) ),
+		'surecart-kept-buys'  => array( 'purchases' => array( 'cus_kept' => 3 ) ),
+		'surecart-none-buy'   => array( 'purchases' => array() ),
+		'surecart-both-down'  => array( 'down' => true ),
+		'surecart-email-down' => array(
+			'down'       => true,
+			'only_spare' => true,
+		),
+		'surecart-email-up'   => array( 'only_spare' => true ),
+	);
+
+	if ( isset( $surecart_cases[ $variant ] ) ) {
+		$case = $surecart_cases[ $variant ];
+
+		if ( empty( $case['only_spare'] ) ) {
+			update_user_meta( $kept, 'sc_customer_ids', array( 'live' => 'cus_kept' ) );
+		}
+
+		$mu_plugins = WP_CONTENT_DIR . '/mu-plugins';
+		if ( ! is_dir( $mu_plugins ) ) {
+			mkdir( $mu_plugins, 0777, true );
+		}
+		copy( __DIR__ . '/merge-users-surecart-mock.php', $mu_plugins . '/merge-users-surecart-mock.php' );
+		update_option( 'merge_fixture_surecart', wp_json_encode( $case ), false );
 	}
 
 	if ( 'surecart-empty' === $variant ) {
