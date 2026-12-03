@@ -146,6 +146,7 @@ test.describe('Merge users — the engine', () => {
     let state = fixture('inspect', kept, spare);
     expect(state.kept.email, 'the kept account has its own address again').toBe('merge-kept@example.invalid');
     expect(state.spare.email, 'and so does the spare').toBe('merge-spare@example.invalid');
+    expect(state.sc_emails.cus_kept, 'and SureCart agrees').toBe('merge-kept@example.invalid');
 
     fixture('scenario', 'sync_fails', 'false');
     expect(fixture('run', kept, spare, 'spare').ok).toBe(true);
@@ -160,7 +161,8 @@ test.describe('Merge users — the engine', () => {
     const { kept, spare } = fixture('seed', 'surecart-sync-fails');
 
     expect(fixture('run', kept, spare, 'kept').error).toBe('merge_users_surecart_sync');
-    expect(fixture('run', kept, spare, 'kept').error, 'the customer is now the kept account\'s, but is still not told').toBe('merge_users_surecart_sync');
+    expect(fixture('run', kept, spare, 'kept').error, 'the customer is still not told, so the retry stops too').toBe('merge_users_surecart_sync');
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
 
     fixture('scenario', 'sync_fails', 'false');
     expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
@@ -185,39 +187,98 @@ test.describe('Merge users — the engine', () => {
     expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
   });
 
-  test('swapping which account stays still asks SureCart about an unconfirmed customer', () => {
-    const { kept, spare } = fixture('seed', 'surecart-kept-sync-fails');
-
-    expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
-
-    // Reversed, keeping the address the customer already has: nothing looks changed.
-    expect(fixture('run', spare, kept, 'spare').error).toBe('merge_users_surecart_sync');
-    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
-  });
-
-  test('SureCart is told the original address back when the check after an update fails', () => {
+  test('when SureCart stops answering after an update, WordPress keeps the address SureCart was given', () => {
     const { kept, spare } = fixture('seed', 'surecart-kept-late-down');
 
     expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
-    const state = fixture('inspect', kept, spare);
-    expect(state.kept.email, 'WordPress has the original address').toBe('merge-kept@example.invalid');
-    expect(state.sc_emails.cus_kept, 'and so has SureCart').toBe('merge-kept@example.invalid');
+    let state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_kept, 'SureCart took the new address').toBe('merge-spare@example.invalid');
+    expect(state.kept.email, 'and WordPress says the same, so receipts and sign-in agree').toBe('merge-spare@example.invalid');
+    expect(state.spare, 'nothing was deleted').not.toBeNull();
 
     fixture('scenario', 'down_after_save', 'false');
     expect(fixture('run', kept, spare, 'spare').ok).toBe(true);
-    expect(fixture('inspect', kept, spare).sc_emails.cus_kept).toBe('merge-spare@example.invalid');
+    state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_kept).toBe('merge-spare@example.invalid');
+    const log = state.kept.meta.blueworx_merge_log.find((entry) => entry.spare_login === 'merge_spare');
+    expect(log.kept_email, "the log keeps the kept account's first address").toBe('merge-kept@example.invalid');
+    expect(log.spare_email, "and the spare's").toBe('merge-spare@example.invalid');
+    expect(log.email_from).toBe('spare');
   });
 
-  test("telling SureCart the old address back never overwrites a customer that already has the right one", () => {
+  test('swapping which account stays after SureCart stopped answering still asks SureCart first', () => {
+    const { kept, spare } = fixture('seed', 'surecart-kept-late-down');
+
+    expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
+
+    // Reversed: the customer's first address is the kept account's, so it still has to be told.
+    expect(fixture('run', spare, kept, 'spare')).toEqual({ error: 'merge_users_surecart_unreachable' });
+    const state = fixture('inspect', kept, spare);
+    expect(state.spare, 'nothing was deleted').not.toBeNull();
+    expect(state.kept, 'nothing was deleted').not.toBeNull();
+  });
+
+  test('stopping part-way never changes a customer that already has the right address', () => {
     // The spare owns the live customer and its address is the one being taken;
     // the kept account's test customer is the one that changes.
     const { kept, spare } = fixture('seed', 'surecart-mixed-late-down');
 
     expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
     const state = fixture('inspect', kept, spare);
-    expect(state.kept.email, 'WordPress has the original address').toBe('merge-kept@example.invalid');
     expect(state.sc_emails.cus_spare, 'the live customer keeps the address it should have').toBe('merge-spare@example.invalid');
+    expect(state.kept.email, 'which is the address the kept account now has').toBe('merge-spare@example.invalid');
     expect(state.spare, 'nothing was deleted').not.toBeNull();
+  });
+
+  test('a failed check while SureCart answers puts every customer and link back, even one from the spare', () => {
+    // The kept account's test customer is refused the spare's address; the
+    // spare's live customer moved across and must not hold the rollback up.
+    const { kept, spare } = fixture('seed', 'surecart-mixed');
+    fixture('scenario', 'refuse', JSON.stringify({ cus_kept_test: 'merge-spare@example.invalid' }));
+
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_sync', started: true });
+    const state = fixture('inspect', kept, spare);
+    expect(state.kept.email).toBe('merge-kept@example.invalid');
+    expect(state.spare.email).toBe('merge-spare@example.invalid');
+    expect(state.sc_emails.cus_kept_test, 'the test customer has its own address back').toBe('merge-kept@example.invalid');
+    expect(state.sc_emails.cus_spare, 'the live customer keeps its own').toBe('merge-spare@example.invalid');
+    expect(state.kept.meta.sc_customer_ids, 'each customer is linked where it started').toEqual({ test: 'cus_kept_test' });
+    expect(state.spare.meta.sc_customer_ids).toEqual({ live: 'cus_spare' });
+  });
+
+  test('a failed retry never overwrites the address a moved customer should have', () => {
+    const { kept, spare } = fixture('seed', 'surecart-mixed-late-down');
+
+    expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
+
+    // SureCart answers again, then stops after the next update.
+    fixture('scenario', 'down_after_save', 'true');
+    expect(fixture('run', kept, spare, 'kept').error).toBe('merge_users_surecart_sync');
+    const state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_spare, "the live customer still has the spare's address, the one being kept").toBe('merge-spare@example.invalid');
+    expect(state.kept.email).toBe('merge-spare@example.invalid');
+    expect(state.spare, 'nothing was deleted').not.toBeNull();
+  });
+
+  test("a retry checks the live customer's address before deleting the spare", () => {
+    // The first try takes the spare's address and fails on the test customer.
+    const { kept, spare } = fixture('seed', 'surecart-mixed');
+    fixture('scenario', 'refuse', JSON.stringify({ cus_kept_test: 'merge-spare@example.invalid' }));
+    expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
+
+    // The retry keeps the kept address, and SureCart refuses it for the live customer.
+    fixture('scenario', 'refuse', JSON.stringify({ cus_spare: 'merge-kept@example.invalid' }));
+    expect(fixture('run', kept, spare, 'kept')).toEqual({ error: 'merge_users_surecart_sync', started: true });
+    let state = fixture('inspect', kept, spare);
+    expect(state.spare, 'the spare is still there').not.toBeNull();
+    expect(state.spare.email).toBe('merge-spare@example.invalid');
+    expect(state.sc_emails.cus_spare, 'and still matches its customer').toBe('merge-spare@example.invalid');
+
+    fixture('scenario', 'refuse', '{}');
+    expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
+    state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_spare).toBe('merge-kept@example.invalid');
+    expect(state.sc_emails.cus_kept_test).toBe('merge-kept@example.invalid');
   });
 
   test('a merge that changes no customer email never depends on SureCart', () => {

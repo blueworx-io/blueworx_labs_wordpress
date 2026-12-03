@@ -13,6 +13,8 @@
  *   down        True when SureCart cannot be asked at all.
  *   sync_fails  True when saving an account does not reach the customer's email.
  *   down_after_save  True when SureCart takes an email update, then stops answering.
+ *   refuse      Customer ID => an address SureCart will not give that customer,
+ *               while it goes on answering everything else.
  *
  * @package BlueWorxLabsTests
  */
@@ -53,27 +55,50 @@ namespace {
 		return ! empty( $scenario['down'] ) || ( ! empty( $scenario['down_after_save'] ) && get_option( 'merge_fixture_surecart_saved' ) );
 	}
 
-	// SureCart copies an account's email onto its customers when the account is saved.
+	/**
+	 * Gives one customer an address, as SureCart would, or says why not.
+	 *
+	 * @param string $id    Customer ID.
+	 * @param string $email Address.
+	 * @return true|\WP_Error
+	 */
+	function merge_fixture_surecart_set_email( $id, $email ) {
+		$scenario = merge_fixture_surecart_scenario();
+
+		if ( merge_fixture_surecart_is_down( $scenario ) ) {
+			return new \WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
+		}
+
+		if ( isset( $scenario['refuse'][ $id ] ) && $scenario['refuse'][ $id ] === $email ) {
+			return new \WP_Error( 'merge_fixture_refused', 'SureCart refused that address.' );
+		}
+
+		$emails        = merge_fixture_surecart_emails();
+		$emails[ $id ] = $email;
+		update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
+
+		return true;
+	}
+
+	// SureCart copies an account's email onto its customers when the account is
+	// saved, and ignores any update that fails.
 	add_action(
 		'profile_update',
 		static function ( $user_id ) {
 			$scenario = merge_fixture_surecart_scenario();
 
-			if ( null === $scenario || ! empty( $scenario['sync_fails'] ) ) {
+			if ( null === $scenario || ! empty( $scenario['sync_fails'] ) || merge_fixture_surecart_is_down( $scenario ) ) {
 				return;
 			}
 
-			update_option( 'merge_fixture_surecart_saved', '1', false );
-
-			$ids    = get_user_meta( $user_id, 'sc_customer_ids', true );
-			$user   = get_userdata( $user_id );
-			$emails = merge_fixture_surecart_emails();
+			$ids  = get_user_meta( $user_id, 'sc_customer_ids', true );
+			$user = get_userdata( $user_id );
 
 			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
-				$emails[ $id ] = $user->user_email;
+				merge_fixture_surecart_set_email( $id, $user->user_email );
 			}
 
-			update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
+			update_option( 'merge_fixture_surecart_saved', '1', false );
 		}
 	);
 }
@@ -184,6 +209,18 @@ namespace SureCart\Models {
 			);
 
 			return $customer;
+		}
+
+		/**
+		 * Changes one, the way SureCart's static update() does.
+		 *
+		 * @param array $fields Fields, with the ID.
+		 * @return Customer|\WP_Error
+		 */
+		public static function update( $fields ) {
+			$done = \merge_fixture_surecart_set_email( (string) $fields['id'], (string) $fields['email'] );
+
+			return is_wp_error( $done ) ? $done : self::find( $fields['id'] );
 		}
 
 		/**

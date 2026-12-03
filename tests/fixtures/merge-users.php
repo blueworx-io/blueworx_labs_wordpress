@@ -205,6 +205,7 @@ if ( 'seed' === $command ) {
 			'only_kept' => true,
 		),
 		'surecart-kept-owns'       => array( 'only_kept' => true ),
+		'surecart-mixed'           => array( 'kept_test' => true ),
 		'surecart-mixed-late-down' => array(
 			'down_after_save' => true,
 			'kept_test'       => true,
@@ -240,6 +241,16 @@ if ( 'seed' === $command ) {
 		}
 		copy( __DIR__ . '/merge-users-surecart-mock.php', $mu_plugins . '/merge-users-surecart-mock.php' );
 		update_option( 'merge_fixture_surecart', wp_json_encode( $case ), false );
+
+		// SureCart starts out holding each account's own address.
+		$emails = array();
+		foreach ( array( $kept, $spare ) as $owner ) {
+			$ids = get_user_meta( $owner, 'sc_customer_ids', true );
+			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+				$emails[ $id ] = get_userdata( $owner )->user_email;
+			}
+		}
+		update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
 	}
 
 	if ( 'surecart-empty' === $variant ) {
@@ -546,6 +557,10 @@ if ( 'scenario' === $command ) {
 	$scenario                      = json_decode( (string) get_option( 'merge_fixture_surecart', '{}' ), true );
 	$scenario[ (string) $argv[3] ] = json_decode( (string) $argv[4], true );
 	update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
+	// Setting down_after_save again starts it afresh: answering until the next save.
+	if ( 'down_after_save' === $argv[3] ) {
+		delete_option( 'merge_fixture_surecart_saved' );
+	}
 	echo "ok\n";
 	exit( 0 );
 }

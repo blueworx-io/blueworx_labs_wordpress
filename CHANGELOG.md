@@ -12,9 +12,9 @@ versioning.
   - If SureCart cannot say which customer has purchases, the merge is refused before anything changes.
   - If a customer's email would change with the merge and SureCart cannot be asked, the merge stops before anything is moved, so no account is left half-merged. A site without SureCart is never held up by this.
   - The merge stops, before the spare is deleted, if SureCart did not take the new email on a customer.
-  - If SureCart does not take the new email, both accounts get their own addresses back, so a retry starts clean and the merge log keeps the real ones. A merge that changes no customer's email never depends on SureCart.
-  - A customer SureCart has not confirmed is remembered from before anything moves until the check passes, so a retry (even one that keeps the other account, or after a failed save) asks SureCart again before deleting anything. If the check fails after SureCart took the new address, it is told the original one back.
-  - The "original address back" save is skipped when a customer that started on the spare already has the address it should; that customer is left alone, and the unconfirmed note makes the next try sort the rest.
+  - If SureCart does not take the new email, each customer is given its own original address back and checked, and both accounts and their customer links go back to how they started, so a retry starts clean and the merge log keeps the real addresses. A merge that changes no customer's email never depends on SureCart.
+  - If SureCart stops answering part-way, so it cannot be put back, the kept account keeps the new address SureCart was given, so WordPress and SureCart never disagree about where receipts go. The spare is not deleted.
+  - Every customer SureCart has not confirmed is remembered from before anything moves, along with where the merge started, so a retry (even one that keeps the other account, or after a failed save) checks each of them, including a customer that moved across, before anything is deleted.
   - A confirmation page opened before this change (with no customer shown on it) is not accepted; the preview is shown again.
   - If a customer buys something between the preview and the click, so a different customer would stay, the merge does not go ahead and the preview is shown again.
   - This is the same change as Enhance 2.31.0, for sites that run the plugin instead of the theme (such as WSO).
