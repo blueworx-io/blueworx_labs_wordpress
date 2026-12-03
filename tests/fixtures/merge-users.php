@@ -205,6 +205,10 @@ if ( 'seed' === $command ) {
 			'only_kept' => true,
 		),
 		'surecart-kept-owns'       => array( 'only_kept' => true ),
+		'surecart-mixed-late-down' => array(
+			'down_after_save' => true,
+			'kept_test'       => true,
+		),
 		'surecart-kept-late-down'  => array(
 			'down_after_save' => true,
 			'only_kept'       => true,
@@ -227,7 +231,7 @@ if ( 'seed' === $command ) {
 		}
 
 		if ( empty( $case['only_spare'] ) ) {
-			update_user_meta( $kept, 'sc_customer_ids', array( 'live' => 'cus_kept' ) );
+			update_user_meta( $kept, 'sc_customer_ids', empty( $case['kept_test'] ) ? array( 'live' => 'cus_kept' ) : array( 'test' => 'cus_kept_test' ) );
 		}
 
 		$mu_plugins = WP_CONTENT_DIR . '/mu-plugins';

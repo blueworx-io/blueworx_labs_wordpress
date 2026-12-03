@@ -378,7 +378,7 @@ function blueworx_merge_users_surecart_synced( $customers, $kept_id ) {
 				'merge_users_surecart_sync',
 				sprintf(
 					/* translators: %s: SureCart customer ID. */
-					__( 'Everything else moved across, but SureCart did not take the new email for customer %s. Nothing has been deleted, so it is safe to try again once SureCart is answering.', 'blueworx-labs-wordpress' ),
+					__( 'Everything else moved across, but SureCart did not confirm the new email for customer %s, so it may still hold the old or the new address until this is tried again. Nothing has been deleted, so it is safe to try again once SureCart is answering.', 'blueworx-labs-wordpress' ),
 					$customer_id
 				),
 				array( 'started' => true )
@@ -958,14 +958,21 @@ function blueworx_merge_users_run( $kept_id, $spare_id, $email_from, $actor_id, 
 		clean_user_cache( $spare->ID );
 
 		// SureCart may have taken the new address before the check failed. Saving
-		// the kept account again, with its own address, tells it the old one
-		// back. If SureCart is still not answering, the note above makes the
-		// next try do it.
-		add_filter( 'send_email_change_email', '__return_false' );
-		add_filter( 'send_password_change_email', '__return_false' );
-		wp_update_user( array( 'ID' => $kept->ID ) );
-		remove_filter( 'send_email_change_email', '__return_false' );
-		remove_filter( 'send_password_change_email', '__return_false' );
+		// the kept account again, with its own address, tells every customer on it
+		// the old one back. That is only right when none of them started on the
+		// spare with a different address: that one already has the address it
+		// should, and the save would overwrite it. Then it is left to the note
+		// above, which makes the next try do it. So is a SureCart that is still
+		// not answering.
+		$from_spare = array_diff_assoc( $applied['surecart'], $applied['surecart_before'] );
+
+		if ( ! $from_spare || $spare_email === $kept_email ) {
+			add_filter( 'send_email_change_email', '__return_false' );
+			add_filter( 'send_password_change_email', '__return_false' );
+			wp_update_user( array( 'ID' => $kept->ID ) );
+			remove_filter( 'send_email_change_email', '__return_false' );
+			remove_filter( 'send_password_change_email', '__return_false' );
+		}
 
 		return $synced;
 	}

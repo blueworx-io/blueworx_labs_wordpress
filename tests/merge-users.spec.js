@@ -208,6 +208,18 @@ test.describe('Merge users — the engine', () => {
     expect(fixture('inspect', kept, spare).sc_emails.cus_kept).toBe('merge-spare@example.invalid');
   });
 
+  test("telling SureCart the old address back never overwrites a customer that already has the right one", () => {
+    // The spare owns the live customer and its address is the one being taken;
+    // the kept account's test customer is the one that changes.
+    const { kept, spare } = fixture('seed', 'surecart-mixed-late-down');
+
+    expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
+    const state = fixture('inspect', kept, spare);
+    expect(state.kept.email, 'WordPress has the original address').toBe('merge-kept@example.invalid');
+    expect(state.sc_emails.cus_spare, 'the live customer keeps the address it should have').toBe('merge-spare@example.invalid');
+    expect(state.spare, 'nothing was deleted').not.toBeNull();
+  });
+
   test('a merge that changes no customer email never depends on SureCart', () => {
     const { kept, spare } = fixture('seed', 'surecart-kept-only-down');
 
