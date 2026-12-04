@@ -9,13 +9,24 @@
  * Usage: php merge-users.php /absolute/path/to/wp-load.php <command> [args]
  *
  *   seed [variant]                          Prints {"kept":id,"spare":id}. Variants:
- *                                           surecart-both, surecart-empty, support,
- *                                           readonly-kept, manager, no-url, cpt,
- *                                           admin-spare, learndash.
- *   run <kept> <spare> <kept|spare> [actor] Prints {"ok":true} or {"error":code}.
+ *                                           surecart-both (both have bought), surecart-empty,
+ *                                           surecart-spare-buys, surecart-kept-buys,
+ *                                           surecart-none-buy, surecart-both-down,
+ *                                           surecart-email-down, surecart-email-up,
+ *                                           surecart-kept-only-down,
+ *                                           support, readonly-kept, manager, no-url,
+ *                                           cpt, admin-spare, learndash.
+ *   run <kept> <spare> <kept|spare> [actor] [shown] [fail-save]
+ *                                           Prints {"ok":true} or {"error":code}. shown is the
+ *                                           customers the preview named, as JSON; fail-save
+ *                                           makes WordPress refuse to save the kept account.
+ *   note <id> <key>                         Leaves the note an earlier, unfinished try at a merge wrote.
  *   claim <email>                           Gives a third account that address, straight in the table.
  *   inspect <kept> <spare>                  Prints the state both accounts are in.
  *   placeholder <id>                        Gives an account the address a half-finished merge leaves.
+ *   sc_email <customer> <email>             Sets the address SureCart holds for a customer.
+ *   scenario <key> <json>                   Changes one thing SureCart answers, e.g. down false.
+ *   buys <customer>                         Makes a SureCart customer have a purchase, as if they bought in another tab.
  *   delete <id>                             Deletes one account, as another tab would.
  *   feature <on|off>                        Switches the function on or off.
  *   cleanup                                 Removes every merge_* account, post and test table.
@@ -99,6 +110,15 @@ function merge_fixture_cleanup() {
 
 	$wpdb->query( "DELETE FROM {$wpdb->comments} WHERE comment_content = 'merge_fixture comment'" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 
+	// The SureCart stand-in goes with the accounts it was set up for.
+	delete_option( 'merge_fixture_surecart' );
+	delete_option( 'merge_fixture_surecart_emails' );
+	delete_option( 'merge_fixture_surecart_updated' );
+	$mock = WP_CONTENT_DIR . '/mu-plugins/merge-users-surecart-mock.php';
+	if ( is_file( $mock ) ) {
+		unlink( $mock );
+	}
+
 	// Only ever the fixture's own: a site with LearnDash keeps its tables.
 	if ( ! defined( 'LEARNDASH_VERSION' ) ) {
 		foreach ( merge_fixture_tables() as $table ) {
@@ -167,8 +187,58 @@ if ( 'seed' === $command ) {
 	);
 	add_user_meta( $spare, 'blueworx_merge_log', array( 'spare_login' => 'merge_older' ) );
 
-	if ( 'surecart-both' === $variant ) {
-		update_user_meta( $kept, 'sc_customer_ids', array( 'live' => 'cus_kept' ) );
+	// What SureCart says about each customer, for the variants that need it.
+	// "down" is SureCart not answering; "only_spare" leaves the kept account
+	// without a customer, and "only_kept" the spare, so nothing clashes.
+	$surecart_cases = array(
+		'surecart-both'           => array(
+			'purchases' => array(
+				'cus_kept'  => 1,
+				'cus_spare' => 2,
+			),
+		),
+		'surecart-spare-buys'     => array( 'purchases' => array( 'cus_spare' => 2 ) ),
+		'surecart-kept-buys'      => array( 'purchases' => array( 'cus_kept' => 3 ) ),
+		'surecart-none-buy'       => array( 'purchases' => array() ),
+		'surecart-both-down'      => array( 'down' => true ),
+		'surecart-email-down'     => array(
+			'down'       => true,
+			'only_spare' => true,
+		),
+		'surecart-email-up'       => array( 'only_spare' => true ),
+		'surecart-kept-only-down' => array(
+			'down'      => true,
+			'only_kept' => true,
+		),
+	);
+
+	if ( isset( $surecart_cases[ $variant ] ) ) {
+		$case = $surecart_cases[ $variant ];
+
+		if ( ! empty( $case['only_kept'] ) ) {
+			delete_user_meta( $spare, 'sc_customer_ids' );
+		}
+
+		if ( empty( $case['only_spare'] ) ) {
+			update_user_meta( $kept, 'sc_customer_ids', array( 'live' => 'cus_kept' ) );
+		}
+
+		$mu_plugins = WP_CONTENT_DIR . '/mu-plugins';
+		if ( ! is_dir( $mu_plugins ) ) {
+			mkdir( $mu_plugins, 0777, true );
+		}
+		copy( __DIR__ . '/merge-users-surecart-mock.php', $mu_plugins . '/merge-users-surecart-mock.php' );
+		update_option( 'merge_fixture_surecart', wp_json_encode( $case ), false );
+
+		// SureCart starts out holding each account's own address.
+		$emails = array();
+		foreach ( array( $kept, $spare ) as $owner ) {
+			$ids = get_user_meta( $owner, 'sc_customer_ids', true );
+			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+				$emails[ $id ] = get_userdata( $owner )->user_email;
+			}
+		}
+		update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
 	}
 
 	if ( 'surecart-empty' === $variant ) {
@@ -423,7 +493,15 @@ if ( 'run' === $command ) {
 		get_comment( $comment_id );
 	}
 
-	$result = blueworx_merge_users_run( (int) $argv[3], (int) $argv[4], (string) $argv[5], $actor );
+	// A seventh argument is the customers the person was shown, as JSON; "null"
+	// or nothing for none. An eighth, "fail-save", makes WordPress refuse to
+	// save the kept account, as a plugin that rejects the save would.
+	$expected = isset( $argv[7] ) ? json_decode( $argv[7], true ) : null;
+	if ( 'fail-save' === ( $argv[8] ?? '' ) ) {
+		add_filter( 'pre_user_login', '__return_empty_string' );
+	}
+	$result = blueworx_merge_users_run( (int) $argv[3], (int) $argv[4], (string) $argv[5], $actor, $expected );
+	remove_filter( 'pre_user_login', '__return_empty_string' );
 
 	if ( is_wp_error( $result ) ) {
 		$data = $result->get_error_data();
@@ -458,6 +536,49 @@ if ( 'claim' === $command ) {
 	$wpdb->update( $wpdb->users, array( 'user_email' => (string) $argv[3] ), array( 'ID' => $third ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 	clean_user_cache( $third );
 	echo wp_json_encode( array( 'third' => $third ) ) . "\n";
+	exit( 0 );
+}
+
+if ( 'buys' === $command ) {
+	$scenario                                   = json_decode( (string) get_option( 'merge_fixture_surecart', '{}' ), true );
+	$scenario['purchases'][ (string) $argv[3] ] = 1;
+	update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
+	echo "ok\n";
+	exit( 0 );
+}
+
+// The shapes earlier builds of the feature wrote: a list of customers waiting
+// on SureCart, or a record of where a merge of two accounts started.
+if ( 'note' === $command ) {
+	$account = (int) $argv[3];
+	$value   = 'blueworx_merge_sync_pending' === $argv[4]
+		? array( 'live' => 'cus_spare' )
+		: array(
+			'pair'   => array( $account, $account + 1 ),
+			'emails' => array(),
+		);
+	update_user_meta( $account, (string) $argv[4], $value );
+	echo "ok\n";
+	exit( 0 );
+}
+
+if ( 'sc_email' === $command ) {
+	$emails                      = json_decode( (string) get_option( 'merge_fixture_surecart_emails', '{}' ), true );
+	$emails[ (string) $argv[3] ] = (string) $argv[4];
+	update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
+	echo 'ok' . PHP_EOL;
+	exit( 0 );
+}
+
+if ( 'scenario' === $command ) {
+	$scenario                      = json_decode( (string) get_option( 'merge_fixture_surecart', '{}' ), true );
+	$scenario[ (string) $argv[3] ] = json_decode( (string) $argv[4], true );
+	update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
+	// Setting down_after_update again starts it afresh: answering until the next update.
+	if ( 'down_after_update' === $argv[3] ) {
+		delete_option( 'merge_fixture_surecart_updated' );
+	}
+	echo "ok\n";
 	exit( 0 );
 }
 
@@ -508,6 +629,11 @@ if ( 'inspect' === $command ) {
 			'posts'    => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_author = %d AND post_title LIKE %s", $id, $wpdb->esc_like( 'merge_fixture' ) . '%' ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			'comments' => (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->comments} WHERE user_id = %d AND comment_content = 'merge_fixture comment'", $id ) ), // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 		);
+	}
+
+	// What SureCart holds for each customer, when the test stand-in is there.
+	if ( function_exists( 'merge_fixture_surecart_emails' ) ) {
+		$out['sc_emails'] = merge_fixture_surecart_emails();
 	}
 
 	$table = $wpdb->prefix . 'learndash_user_activity';

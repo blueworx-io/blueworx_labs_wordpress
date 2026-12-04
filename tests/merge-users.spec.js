@@ -32,6 +32,21 @@ function fixture(...args) {
   }
 }
 
+/**
+ * Checks both accounts are just as the seed left them.
+ *
+ * @param {any} state From the fixture's inspect command.
+ * @return {void}
+ */
+function expectUntouched(state) {
+  expect(state.spare, 'nothing was deleted').not.toBeNull();
+  expect(state.kept.email, 'the kept account has its own email').toBe('merge-kept@example.invalid');
+  expect(state.spare.email, 'and so does the spare').toBe('merge-spare@example.invalid');
+  expect(state.kept.meta.bw_only_spare, 'nothing was copied').toBe('');
+  expect(state.spare.posts, 'no posts moved').toBe(2);
+  expect(state.spare.meta.sc_customer_ids, "the spare's SureCart link stays").toEqual({ live: 'cus_spare' });
+}
+
 test.describe('Merge users — the engine', () => {
   test.skip(isPlaceholder || !ADMIN_USER || !ADMIN_PASS, 'No test site configured.');
 
@@ -89,15 +104,137 @@ test.describe('Merge users — the engine', () => {
     expect(fixture('inspect', kept, spare).kept.meta.sc_customer_ids).toEqual({ live: 'cus_spare' });
   });
 
-  test('a merge that stops part-way says so and leaves the spare as it was', () => {
-    const { kept, spare } = fixture('seed');
+  test('two SureCart customers merge when only the spare has purchases, and that customer stays', () => {
+    const { kept, spare } = fixture('seed', 'surecart-spare-buys');
+
+    expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
+    const state = fixture('inspect', kept, spare);
+    expect(state.spare, 'the spare is deleted').toBeNull();
+    expect(state.kept.meta.sc_customer_ids, 'the customer with purchases is the one linked').toEqual({ live: 'cus_spare' });
+    expect(state.sc_emails.cus_spare, 'and SureCart has the kept email on it').toBe('merge-kept@example.invalid');
+    expect(state.sc_emails.cus_kept, 'the customer let go gave that address up first').toBe('merged-cus_kept@merged.invalid');
+  });
+
+  test("two SureCart customers merge when only the kept account's has purchases, and it stays", () => {
+    const { kept, spare } = fixture('seed', 'surecart-kept-buys');
+
+    expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
+    const state = fixture('inspect', kept, spare);
+    expect(state.spare).toBeNull();
+    expect(state.kept.meta.sc_customer_ids).toEqual({ live: 'cus_kept' });
+  });
+
+  test("two SureCart customers with no purchases keep the kept account's own", () => {
+    const { kept, spare } = fixture('seed', 'surecart-none-buy');
+
+    expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
+    expect(fixture('inspect', kept, spare).kept.meta.sc_customer_ids).toEqual({ live: 'cus_kept' });
+  });
+
+  test("a SureCart customer from the spare is given the kept account's email", () => {
+    const { kept, spare } = fixture('seed', 'surecart-email-up');
+
+    expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
+    const state = fixture('inspect', kept, spare);
+    expect(state.kept.meta.sc_customer_ids).toEqual({ live: 'cus_spare' });
+    expect(state.sc_emails.cus_spare).toBe('merge-kept@example.invalid');
+  });
+
+  test('a merge is not confirmed when the customer that would stay changed since the preview', () => {
+    const { kept, spare } = fixture('seed', 'surecart-none-buy');
+    fixture('buys', 'cus_spare');
+
+    expect(fixture('run', kept, spare, 'kept', 1, JSON.stringify({ live: 'cus_kept' }))).toEqual({ error: 'merge_users_surecart_changed' });
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+    expect(fixture('run', kept, spare, 'kept', 1, JSON.stringify({ live: 'cus_spare' })).ok, 'the customer now shown is accepted').toBe(true);
+  });
+
+  test('when SureCart will not take the new email, SureCart is put back and WordPress is never touched', () => {
+    // The kept customer gives up its address, then the spare's customer is refused it.
+    const { kept, spare } = fixture('seed', 'surecart-spare-buys');
+    fixture('scenario', 'refuse', JSON.stringify({ cus_spare: 'merge-kept@example.invalid' }));
+
+    expect(fixture('run', kept, spare, 'kept')).toEqual({ error: 'merge_users_surecart_sync' });
+    const state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_kept, 'the customer that gave its address up has it back').toBe('merge-kept@example.invalid');
+    expect(state.sc_emails.cus_spare).toBe('merge-spare@example.invalid');
+    expectUntouched(state);
+  });
+
+  test('when SureCart stops answering part-way, WordPress is never touched', () => {
+    const { kept, spare } = fixture('seed', 'surecart-email-up');
+    fixture('scenario', 'down_after_update', 'true');
+
+    expect(fixture('run', kept, spare, 'kept')).toEqual({ error: 'merge_users_surecart_sync' });
+    expectUntouched(fixture('inspect', kept, spare));
+
+    // Once it answers again, the merge goes through.
+    fixture('scenario', 'down_after_update', 'false');
+    expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
+    expect(fixture('inspect', kept, spare).sc_emails.cus_spare).toBe('merge-kept@example.invalid');
+  });
+
+  test('a purchase made while SureCart is being changed puts SureCart back and stops the merge', () => {
+    // Neither has bought, so the kept account's customer stays and takes the
+    // spare's address. The spare's customer buys while that happens.
+    const { kept, spare } = fixture('seed', 'surecart-none-buy');
+    fixture('sc_email', 'cus_kept', 'billing@example.invalid');
+    fixture('scenario', 'buy_on_update', '"cus_spare"');
+
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_changed' });
+    const state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_kept, 'SureCart gets back the address it held, not the account one').toBe('billing@example.invalid');
+    expect(state.sc_emails.cus_spare).toBe('merge-spare@example.invalid');
+    expect(state.kept.meta.sc_customer_ids, 'each customer is still linked where it was').toEqual({ live: 'cus_kept' });
+    expectUntouched(state);
+
+    // The next try keeps the customer that bought.
+    fixture('scenario', 'buy_on_update', 'null');
+    expect(fixture('run', kept, spare, 'spare').ok).toBe(true);
+    expect(fixture('inspect', kept, spare).kept.meta.sc_customer_ids).toEqual({ live: 'cus_spare' });
+  });
+
+  test('a merge that changes no customer email never depends on SureCart', () => {
+    const { kept, spare } = fixture('seed', 'surecart-kept-only-down');
+
+    expect(fixture('run', kept, spare, 'kept').ok).toBe(true);
+    expect(fixture('inspect', kept, spare).spare).toBeNull();
+  });
+
+  for (const key of ['blueworx_merge_sync_pending', 'blueworx_merge_started']) {
+    test(`a note from an earlier try that stopped part-way (${key}) refuses the merge`, () => {
+      const { kept, spare } = fixture('seed', 'surecart-email-up');
+      fixture('note', spare, key);
+
+      expect(fixture('run', kept, spare, 'kept')).toEqual({ error: 'merge_users_earlier_try' });
+      expect(fixture('run', spare, kept, 'kept'), 'whichever account is kept').toEqual({ error: 'merge_users_earlier_try' });
+      const state = fixture('inspect', kept, spare);
+      expect(state.sc_emails.cus_spare, 'SureCart was not touched').toBe('merge-spare@example.invalid');
+      expectUntouched(state);
+    });
+  }
+
+  test('an address another account holds stops the merge before anything changes', () => {
+    const { kept, spare } = fixture('seed', 'surecart-email-up');
     fixture('claim', 'merge-spare@example.invalid');
 
-    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_email', started: true });
-
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_email_taken' });
     const state = fixture('inspect', kept, spare);
-    expect(state.spare, 'nothing was deleted').not.toBeNull();
-    expect(state.spare.email, 'the spare gets its address back').toBe('merge-spare@example.invalid');
+    expect(state.sc_emails.cus_spare, 'SureCart was not touched').toBe('merge-spare@example.invalid');
+    expectUntouched(state);
+  });
+
+  test('a merge that stops part-way says so, and a retry finishes it', () => {
+    const { kept, spare } = fixture('seed');
+
+    expect(fixture('run', kept, spare, 'spare', 1, 'null', 'fail-save')).toEqual({ error: 'merge_users_save', started: true });
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+
+    expect(fixture('run', kept, spare, 'spare').ok).toBe(true);
+    const state = fixture('inspect', kept, spare);
+    expect(state.spare).toBeNull();
+    expect(state.kept.email).toBe('merge-spare@example.invalid');
+    expect(state.kept.meta.sc_customer_ids).toEqual({ live: 'cus_spare' });
   });
 
   test("takes the spare's email when asked", () => {
@@ -108,16 +245,6 @@ test.describe('Merge users — the engine', () => {
     expect(result.mails, 'nobody is emailed').toBe(0);
     expect(result.updated, 'the spare is never saved with a placeholder').not.toContain(spare);
     expect(fixture('inspect', kept, spare).kept.email).toBe('merge-spare@example.invalid');
-  });
-
-  test("a SureCart customer from the spare is told the kept account's email", () => {
-    // Nothing else about the kept account changes here, so only a deliberate
-    // save tells SureCart which address its customer now belongs to.
-    const { kept, spare } = fixture('seed', 'no-url');
-
-    const result = fixture('run', kept, spare, 'kept');
-    expect(result.ok).toBe(true);
-    expect(result.updated).toContain(kept);
   });
 
   test('a retry never hands the kept account a placeholder email', () => {
@@ -140,7 +267,9 @@ test.describe('Merge users — the engine', () => {
     ['refuses merging away the person doing it', '', (ids) => [ids.kept, ids.spare, ids.spare], 'merge_users_self'],
     ['refuses a support or external account', 'support', (ids) => [ids.kept, ids.spare, 1], 'merge_users_readonly'],
     ['refuses keeping a support or external account', 'readonly-kept', (ids) => [ids.kept, ids.spare, 1], 'merge_users_readonly'],
-    ['refuses two SureCart customers in the same mode', 'surecart-both', (ids) => [ids.kept, ids.spare, 1], 'merge_users_surecart'],
+    ['refuses two SureCart customers in the same mode when both have purchases', 'surecart-both', (ids) => [ids.kept, ids.spare, 1], 'merge_users_surecart'],
+    ['refuses two SureCart customers when SureCart cannot say which has purchases', 'surecart-both-down', (ids) => [ids.kept, ids.spare, 1], 'merge_users_surecart_unreachable'],
+    ['refuses a customer whose email would change when SureCart cannot be asked', 'surecart-email-down', (ids) => [ids.kept, ids.spare, 1], 'merge_users_surecart_unreachable'],
     ['refuses an account that no longer exists', '', (ids) => [ids.kept, ids.spare + 100000, 1], 'merge_users_missing'],
   ]) {
     test(name, () => {
@@ -291,6 +420,79 @@ test.describe('Merge users — the screen', () => {
     }
   });
 
+  test('two customers where only one has purchases can be merged, and the preview names the one kept', async ({ page }) => {
+    const { kept, spare } = fixture('seed', 'surecart-spare-buys');
+    await login(page);
+
+    await page.goto(previewPath(spare, kept));
+    const preview = page.locator('.blueworx-merge-users__preview');
+    await expect(page.getByText('These accounts cannot be merged.')).toHaveCount(0);
+    await expect(preview).toContainText('SureCart customer afterwards');
+    await expect(preview).toContainText('cus_spare');
+    await expect(preview).toContainText('cus_kept (not kept: only cus_spare has purchases');
+    await expect(page.getByRole('button', { name: 'Merge accounts' })).toBeVisible();
+
+    await page.getByLabel('merge-kept@example.invalid (from merge_kept)').check();
+    await page.getByRole('button', { name: 'Merge accounts' }).click();
+    await expect(page.getByText('Accounts merged.')).toBeVisible();
+    expect(fixture('inspect', kept, spare).kept.meta.sc_customer_ids).toEqual({ live: 'cus_spare' });
+  });
+
+  test('two customers that both have purchases are refused with a plain reason', async ({ page }) => {
+    const { kept, spare } = fixture('seed', 'surecart-both');
+    await login(page);
+
+    await page.goto(previewPath(spare, kept));
+    await expect(page.getByText('These accounts cannot be merged.')).toBeVisible();
+    await expect(page.locator('.bw-admin')).toContainText('with purchases');
+    await expect(page.locator('.bw-admin')).toContainText('cannot move purchases between customers');
+    await expect(page.getByRole('button', { name: 'Merge accounts' })).toHaveCount(0);
+  });
+
+  test('a merge stops with a plain reason when SureCart cannot be asked about a changing email', async ({ page }) => {
+    const { kept, spare } = fixture('seed', 'surecart-email-down');
+    await login(page);
+
+    await page.goto(previewPath(spare, kept));
+    await page.getByLabel('merge-kept@example.invalid (from merge_kept)').check();
+    await page.getByRole('button', { name: 'Merge accounts' }).click();
+
+    await expect(page.getByText('The merge did not happen.')).toBeVisible();
+    await expect(page.locator('.bw-admin')).toContainText('SureCart could not be asked');
+    const state = fixture('inspect', kept, spare);
+    expect(state.spare, 'nothing was deleted').not.toBeNull();
+    expect(state.spare.meta.sc_customer_ids, 'the link stays where it was').toEqual({ live: 'cus_spare' });
+  });
+
+  test('a stale preview is shown again when the customer that would stay changes', async ({ page }) => {
+    const { kept, spare } = fixture('seed', 'surecart-none-buy');
+    await login(page);
+
+    await page.goto(previewPath(spare, kept));
+    await expect(page.locator('.blueworx-merge-users__preview')).toContainText('cus_spare (not kept: neither customer has purchases');
+    fixture('buys', 'cus_spare');
+    await page.getByRole('button', { name: 'Merge accounts' }).click();
+
+    await expect(page.getByText('The merge did not happen.')).toBeVisible();
+    await expect(page.locator('.bw-admin')).toContainText('has changed since you looked at the preview');
+    await expect(page.locator('.blueworx-merge-users__preview'), 'the preview is shown again, with the new customer').toContainText('cus_kept (not kept: only cus_spare has purchases');
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+  });
+
+  test('a page drawn without the customer confirmation shows the preview again', async ({ page }) => {
+    const { kept, spare } = fixture('seed', 'surecart-none-buy');
+    await login(page);
+
+    await page.goto(previewPath(spare, kept));
+    await page.evaluate(() => document.querySelector('input[name="customers"]').remove());
+    await page.getByRole('button', { name: 'Merge accounts' }).click();
+
+    await expect(page.getByText('The merge did not happen.')).toBeVisible();
+    await expect(page.locator('.bw-admin')).toContainText('out of date');
+    await expect(page.locator('.blueworx-merge-users__preview')).toBeVisible();
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+  });
+
   test('the preview names LearnDash groups and course access in words', async ({ page }) => {
     const { kept, spare } = fixture('seed', 'learndash');
     await login(page);
@@ -311,7 +513,7 @@ test.describe('Merge users — the screen', () => {
     await expect(page.getByText('merge_kept will become an administrator')).toBeVisible();
   });
 
-  test('a merge that stops part-way says so', async ({ page }) => {
+  test('an email another account took meanwhile stops the merge before anything changes', async ({ page }) => {
     const { kept, spare } = fixture('seed');
     await login(page);
 
@@ -320,8 +522,24 @@ test.describe('Merge users — the screen', () => {
     await page.getByLabel('merge-spare@example.invalid (from merge_spare)').check();
     await page.getByRole('button', { name: 'Merge accounts' }).click();
 
-    await expect(page.getByText('The merge stopped part-way.')).toBeVisible();
-    await expect(page.locator('.bw-admin')).toContainText('safe to try again');
+    await expect(page.getByText('The merge did not happen.')).toBeVisible();
+    await expect(page.locator('.bw-admin')).toContainText('Another account already uses merge-spare@example.invalid');
+    expectUntouched(fixture('inspect', kept, spare));
+  });
+
+  test('a note from an earlier try that stopped part-way blocks the merge until it is cleared', async ({ page }) => {
+    const { kept, spare } = fixture('seed');
+    fixture('note', kept, 'blueworx_merge_sync_pending');
+    await login(page);
+
+    await page.goto(previewPath(spare, kept));
+    await expect(page.getByText('These accounts cannot be merged.')).toBeVisible();
+    await expect(page.locator('.bw-admin')).toContainText('An earlier try at merging merge_kept stopped part-way');
+    await expect(page.getByRole('button', { name: 'Merge accounts' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'I have checked: clear the note' }).click();
+    await expect(page.getByText('Note cleared.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Merge accounts' })).toBeVisible();
   });
 
   test('a stale form fails gently', async ({ page }) => {

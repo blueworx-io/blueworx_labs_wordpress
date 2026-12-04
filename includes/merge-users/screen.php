@@ -644,6 +644,23 @@ function blueworx_merge_users_render_preview( $user_id, $kept_id, $spare_id, $se
 			}
 		}
 
+		// A note from an earlier try is cleared by hand, once someone has checked.
+		if ( is_array( $data ) && ! empty( $data['noted'] ) ) {
+			$actions .= '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">'
+				. '<input type="hidden" name="action" value="blueworx_merge_users_clear" />'
+				. '<input type="hidden" name="kept" value="' . esc_attr( (string) $kept_id ) . '" />'
+				. '<input type="hidden" name="spare" value="' . esc_attr( (string) $spare_id ) . '" />'
+				. '<input type="hidden" name="user" value="' . esc_attr( (string) $user_id ) . '" />'
+				. wp_nonce_field( 'blueworx_merge_users_clear_' . $kept_id . '_' . $spare_id, '_wpnonce', true, false )
+				. blueworx_ds_button(
+					array(
+						'label' => __( 'I have checked: clear the note', 'blueworx-labs-wordpress' ),
+						'type'  => 'submit',
+					)
+				)
+				. '</form>';
+		}
+
 		echo blueworx_ds_notice( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The design system helpers escape everything they emit.
 			array(
 				'tone'    => 'danger',
@@ -669,6 +686,23 @@ function blueworx_merge_users_render_preview( $user_id, $kept_id, $spare_id, $se
 		$surecart[] = $id . ( 'live' === $mode ? '' : ' (' . $mode . ')' );
 	}
 
+	// Which customer stays, and why, in a sentence a person can follow.
+	$left_behind = array();
+	foreach ( $plan['surecart_left_behind'] as $mode => $id ) {
+		$why = $plan['surecart_reasons'][ $mode ] ?? '';
+
+		if ( 'spare_bought' === $why ) {
+			/* translators: 1: SureCart customer ID left behind, 2: customer ID kept. */
+			$left_behind[] = sprintf( __( '%1$s (not kept: only %2$s has purchases, and SureCart cannot move them)', 'blueworx-labs-wordpress' ), $id, $plan['surecart'][ $mode ] );
+		} elseif ( 'kept_bought' === $why ) {
+			/* translators: 1: SureCart customer ID left behind, 2: customer ID kept. */
+			$left_behind[] = sprintf( __( '%1$s (not kept: only %2$s has purchases)', 'blueworx-labs-wordpress' ), $id, $plan['surecart'][ $mode ] );
+		} else {
+			/* translators: 1: SureCart customer ID left behind, 2: customer ID kept. */
+			$left_behind[] = sprintf( __( '%1$s (not kept: neither customer has purchases, so the one on the kept account, %2$s, stays)', 'blueworx-labs-wordpress' ), $id, $plan['surecart'][ $mode ] );
+		}
+	}
+
 	$rows = array(
 		__( 'Keeping', 'blueworx-labs-wordpress' )         => esc_html( blueworx_merge_users_label( $kept ) ),
 		__( 'Deleting', 'blueworx-labs-wordpress' )        => esc_html( blueworx_merge_users_label( $spare ) ),
@@ -680,6 +714,10 @@ function blueworx_merge_users_render_preview( $user_id, $kept_id, $spare_id, $se
 		__( 'LearnDash progress taken from the spare', 'blueworx-labs-wordpress' ) => $list( array_map( 'blueworx_merge_users_course_label', $plan['courses_progress_from_spare'] ) ),
 		__( 'SureCart customer afterwards', 'blueworx-labs-wordpress' ) => $list( $surecart ),
 	);
+
+	if ( $left_behind ) {
+		$rows[ __( 'SureCart customer left unlinked', 'blueworx-labs-wordpress' ) ] = $list( $left_behind );
+	}
 
 	if ( in_array( 'administrator', $plan['roles_added'], true ) ) {
 		echo blueworx_ds_notice( // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- The design system helpers escape everything they emit.
@@ -720,6 +758,10 @@ function blueworx_merge_users_render_preview( $user_id, $kept_id, $spare_id, $se
 	$form .= '<input type="hidden" name="kept" value="' . esc_attr( (string) $kept->ID ) . '" />';
 	$form .= '<input type="hidden" name="spare" value="' . esc_attr( (string) $spare->ID ) . '" />';
 	$form .= '<input type="hidden" name="user" value="' . esc_attr( (string) $user_id ) . '" />';
+	// The customers the preview named, so the click only confirms those.
+	$shown = $plan['surecart'];
+	ksort( $shown );
+	$form .= '<input type="hidden" name="customers" value="' . esc_attr( (string) wp_json_encode( $shown ) ) . '" />';
 	$form .= wp_nonce_field( 'blueworx_merge_users_' . $kept->ID . '_' . $spare->ID, '_wpnonce', true, false );
 
 	$form .= blueworx_ds_radio_group(
@@ -814,7 +856,36 @@ function blueworx_merge_users_handle() {
 
 	$user_id    = isset( $_POST['user'] ) ? absint( $_POST['user'] ) : $kept;
 	$email_from = isset( $_POST['email_from'] ) && 'spare' === $_POST['email_from'] ? 'spare' : 'kept';
-	$result     = blueworx_merge_users_run( $kept, $spare, $email_from, get_current_user_id() );
+	$expected   = null;
+	$posted     = isset( $_POST['customers'] ) ? json_decode( sanitize_text_field( wp_unslash( $_POST['customers'] ) ), true ) : null; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified above.
+	if ( is_array( $posted ) ) {
+		$expected = array_map( 'strval', array_filter( $posted, 'is_scalar' ) );
+	}
+
+	// A form drawn before this check existed carries no customers, so it was
+	// never confirmed against them. Show the preview again.
+	if ( null === $expected && get_userdata( $user_id ) && in_array( $user_id, array( $kept, $spare ), true ) ) {
+		blueworx_merge_users_set_notice(
+			array(
+				'tone'  => 'warning',
+				'title' => __( 'The merge did not happen.', 'blueworx-labs-wordpress' ),
+				'text'  => __( 'This page was out of date. Check the preview again, then confirm.', 'blueworx-labs-wordpress' ),
+			)
+		);
+
+		wp_safe_redirect(
+			blueworx_merge_users_url(
+				array(
+					'user'  => $user_id,
+					'other' => $user_id === $kept ? $spare : $kept,
+					'keep'  => $user_id === $kept ? 'this' : 'other',
+				)
+			)
+		);
+		exit;
+	}
+
+	$result = blueworx_merge_users_run( $kept, $spare, $email_from, get_current_user_id(), $expected );
 
 	if ( is_wp_error( $result ) ) {
 		$data    = $result->get_error_data();
@@ -830,6 +901,20 @@ function blueworx_merge_users_handle() {
 			)
 		);
 
+		// A changed customer needs a fresh look at the preview, not the first step.
+		if ( 'merge_users_surecart_changed' === $result->get_error_code() && get_userdata( $user_id ) && in_array( $user_id, array( $kept, $spare ), true ) ) {
+			wp_safe_redirect(
+				blueworx_merge_users_url(
+					array(
+						'user'  => $user_id,
+						'other' => $user_id === $kept ? $spare : $kept,
+						'keep'  => $user_id === $kept ? 'this' : 'other',
+					)
+				)
+			);
+			exit;
+		}
+
 		wp_safe_redirect( blueworx_merge_users_url( array( 'user' => get_userdata( $user_id ) ? $user_id : $kept ) ) );
 		exit;
 	}
@@ -838,10 +923,52 @@ function blueworx_merge_users_handle() {
 	exit;
 }
 
+/**
+ * Clears the note an earlier, unfinished try left on two accounts.
+ *
+ * @return void
+ */
+function blueworx_merge_users_clear() {
+	if ( ! blueworx_merge_users_allowed() ) {
+		wp_die( esc_html__( 'You do not have permission to merge accounts.', 'blueworx-labs-wordpress' ), 403 );
+	}
+
+	$kept  = isset( $_POST['kept'] ) ? absint( $_POST['kept'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified on the next line, against these two IDs.
+	$spare = isset( $_POST['spare'] ) ? absint( $_POST['spare'] ) : 0; // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Same.
+	check_admin_referer( 'blueworx_merge_users_clear_' . $kept . '_' . $spare );
+	$user_id = isset( $_POST['user'] ) && absint( $_POST['user'] ) === $spare ? $spare : $kept;
+
+	foreach ( array( $kept, $spare ) as $account_id ) {
+		foreach ( blueworx_merge_users_note_keys() as $key ) {
+			delete_user_meta( $account_id, $key );
+		}
+	}
+
+	blueworx_merge_users_set_notice(
+		array(
+			'tone'  => 'success',
+			'title' => __( 'Note cleared.', 'blueworx-labs-wordpress' ),
+			'text'  => __( 'Check the preview, then merge.', 'blueworx-labs-wordpress' ),
+		)
+	);
+
+	wp_safe_redirect(
+		blueworx_merge_users_url(
+			array(
+				'user'  => $user_id,
+				'other' => $user_id === $kept ? $spare : $kept,
+				'keep'  => $user_id === $kept ? 'this' : 'other',
+			)
+		)
+	);
+	exit;
+}
+
 if ( blueworx_feature_enabled( 'merge_users' ) ) {
 	add_action( 'admin_menu', 'blueworx_merge_users_register_page' );
 	add_filter( 'user_row_actions', 'blueworx_merge_users_row_action', 10, 2 );
 	add_action( 'admin_post_blueworx_merge_users', 'blueworx_merge_users_handle' );
+	add_action( 'admin_post_blueworx_merge_users_clear', 'blueworx_merge_users_clear' );
 	add_action( 'wp_ajax_blueworx_merge_users', 'blueworx_merge_users_ajax' );
 	add_action( 'admin_enqueue_scripts', 'blueworx_merge_users_enqueue' );
 }
