@@ -224,6 +224,11 @@ if ( 'seed' === $command ) {
 			'only_spare' => true,
 		),
 		'surecart-both-late-down'  => array( 'down_after_save' => true ),
+		'surecart-buys-on-save'    => array( 'buy_on_save' => 'cus_spare' ),
+		'surecart-mixed-billing'   => array(
+			'kept_test' => true,
+			'billing'   => array( 'cus_spare' => 'spare-billing@example.invalid' ),
+		),
 		'surecart-kept-billing'    => array(
 			'sync_fails' => true,
 			'only_kept'  => true,
@@ -564,8 +569,7 @@ if ( 'sc_email' === $command ) {
 	$emails                      = json_decode( (string) get_option( 'merge_fixture_surecart_emails', '{}' ), true );
 	$emails[ (string) $argv[3] ] = (string) $argv[4];
 	update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
-	echo "ok
-";
+	echo 'ok' . PHP_EOL;
 	exit( 0 );
 }
 

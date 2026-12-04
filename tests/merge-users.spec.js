@@ -212,7 +212,7 @@ test.describe('Merge users — the engine', () => {
     expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
 
     // Reversed: the customer's first address is the kept account's, so it still has to be told.
-    expect(fixture('run', spare, kept, 'spare')).toEqual({ error: 'merge_users_surecart_unreachable' });
+    expect(fixture('run', spare, kept, 'spare')).toEqual({ error: 'merge_users_surecart_unreachable', started: true });
     const state = fixture('inspect', kept, spare);
     expect(state.spare, 'nothing was deleted').not.toBeNull();
     expect(state.kept, 'nothing was deleted').not.toBeNull();
@@ -292,13 +292,32 @@ test.describe('Merge users — the engine', () => {
     // SureCart answers again, and the customer that was left behind buys something.
     fixture('scenario', 'down_after_save', 'false');
     fixture('buys', 'cus_spare');
-    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_purchases' });
+    expect(fixture('run', kept, spare, 'spare'), 'a blocked retry is still a partly merged pair').toEqual({ error: 'merge_users_surecart_purchases', started: true });
     expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
 
     // And if SureCart cannot say, it stops too.
     fixture('scenario', 'down', 'true');
-    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_unreachable' });
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_unreachable', started: true });
     expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+  });
+
+  test('a customer that buys while SureCart is being updated stops the merge before the spare is deleted', () => {
+    const { kept, spare } = fixture('seed', 'surecart-buys-on-save');
+
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_purchases', started: true });
+    expect(fixture('inspect', kept, spare).spare, 'the spare is still there').not.toBeNull();
+  });
+
+  test('a failed check also gives back the address of a customer that was not told', () => {
+    // The spare's live customer already has the address being taken, so it is not told,
+    // but saving the kept account reaches it too, and it held a different billing address.
+    const { kept, spare } = fixture('seed', 'surecart-mixed-billing');
+    fixture('scenario', 'refuse', JSON.stringify({ cus_kept_test: 'merge-spare@example.invalid' }));
+
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_sync', started: true });
+    const state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_spare, 'its billing address is back').toBe('spare-billing@example.invalid');
+    expect(state.sc_emails.cus_kept_test).toBe('merge-kept@example.invalid');
   });
 
   test('a failed check gives SureCart back the address it held, not the account address', () => {

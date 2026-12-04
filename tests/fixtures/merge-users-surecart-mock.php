@@ -13,6 +13,7 @@
  *   down        True when SureCart cannot be asked at all.
  *   sync_fails  True when saving an account does not reach the customer's email.
  *   down_after_save  True when SureCart takes an email update, then stops answering.
+ *   buy_on_save Customer ID that makes a purchase as soon as an account is saved.
  *   refuse      Customer ID => an address SureCart will not give that customer,
  *               while it goes on answering everything else.
  *
@@ -99,6 +100,12 @@ namespace {
 			}
 
 			update_option( 'merge_fixture_surecart_saved', '1', false );
+
+			// A customer buys while the save is still being answered.
+			if ( ! empty( $scenario['buy_on_save'] ) ) {
+				$scenario['purchases'][ (string) $scenario['buy_on_save'] ] = 1;
+				update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
+			}
 		}
 	);
 }
