@@ -19,6 +19,7 @@
  *   claim <email>                           Gives a third account that address, straight in the table.
  *   inspect <kept> <spare>                  Prints the state both accounts are in.
  *   placeholder <id>                        Gives an account the address a half-finished merge leaves.
+ *   sc_email <customer> <email>             Sets the address SureCart holds for a customer.
  *   scenario <key> <json>                   Changes one thing SureCart answers, e.g. sync_fails false.
  *   buys <customer>                         Makes a SureCart customer have a purchase, as if they bought in another tab.
  *   delete <id>                             Deletes one account, as another tab would.
@@ -222,6 +223,12 @@ if ( 'seed' === $command ) {
 			'sync_fails' => true,
 			'only_spare' => true,
 		),
+		'surecart-both-late-down'  => array( 'down_after_save' => true ),
+		'surecart-kept-billing'    => array(
+			'sync_fails' => true,
+			'only_kept'  => true,
+			'billing'    => array( 'cus_kept' => 'billing@example.invalid' ),
+		),
 	);
 
 	if ( isset( $surecart_cases[ $variant ] ) ) {
@@ -247,7 +254,7 @@ if ( 'seed' === $command ) {
 		foreach ( array( $kept, $spare ) as $owner ) {
 			$ids = get_user_meta( $owner, 'sc_customer_ids', true );
 			foreach ( is_array( $ids ) ? $ids : array() as $id ) {
-				$emails[ $id ] = get_userdata( $owner )->user_email;
+				$emails[ $id ] = $case['billing'][ $id ] ?? get_userdata( $owner )->user_email;
 			}
 		}
 		update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
@@ -550,6 +557,15 @@ if ( 'buys' === $command ) {
 	$scenario['purchases'][ (string) $argv[3] ] = 1;
 	update_option( 'merge_fixture_surecart', wp_json_encode( $scenario ), false );
 	echo "ok\n";
+	exit( 0 );
+}
+
+if ( 'sc_email' === $command ) {
+	$emails                      = json_decode( (string) get_option( 'merge_fixture_surecart_emails', '{}' ), true );
+	$emails[ (string) $argv[3] ] = (string) $argv[4];
+	update_option( 'merge_fixture_surecart_emails', wp_json_encode( $emails ), false );
+	echo "ok
+";
 	exit( 0 );
 }
 

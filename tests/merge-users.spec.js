@@ -281,6 +281,57 @@ test.describe('Merge users — the engine', () => {
     expect(state.sc_emails.cus_kept_test).toBe('merge-kept@example.invalid');
   });
 
+  test('a retry asks again about the customer an earlier try left behind, before deleting the spare', () => {
+    // Both accounts have a customer and none has bought. The first try keeps the
+    // kept account's, then SureCart stops answering, so the links stay moved.
+    const { kept, spare } = fixture('seed', 'surecart-both-late-down');
+
+    expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
+    expect(fixture('inspect', kept, spare).kept.meta.sc_customer_ids, "the spare's customer was left behind").toEqual({ live: 'cus_kept' });
+
+    // SureCart answers again, and the customer that was left behind buys something.
+    fixture('scenario', 'down_after_save', 'false');
+    fixture('buys', 'cus_spare');
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_purchases' });
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+
+    // And if SureCart cannot say, it stops too.
+    fixture('scenario', 'down', 'true');
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_unreachable' });
+    expect(fixture('inspect', kept, spare).spare, 'nothing was deleted').not.toBeNull();
+  });
+
+  test('a failed check gives SureCart back the address it held, not the account address', () => {
+    // SureCart holds a billing address that is not the kept account's.
+    const { kept, spare } = fixture('seed', 'surecart-kept-billing');
+
+    expect(fixture('run', kept, spare, 'spare')).toEqual({ error: 'merge_users_surecart_sync', started: true });
+    const state = fixture('inspect', kept, spare);
+    expect(state.sc_emails.cus_kept, 'the billing address is back').toBe('billing@example.invalid');
+    expect(state.kept.email).toBe('merge-kept@example.invalid');
+    expect(state.spare.email).toBe('merge-spare@example.invalid');
+  });
+
+  test('a failed check puts nothing back when an address an account started with was taken since', () => {
+    // The first try takes the spare's address, then SureCart stops answering.
+    const { kept, spare } = fixture('seed', 'surecart-kept-late-down');
+    expect(fixture('run', kept, spare, 'spare').error).toBe('merge_users_surecart_sync');
+
+    // The kept account's first address is free now, and another account takes it.
+    // SureCart answers again, but holds something else and will not take the new one.
+    const { third } = fixture('claim', 'merge-kept@example.invalid');
+    fixture('scenario', 'down_after_save', 'false');
+    fixture('scenario', 'sync_fails', 'true');
+    fixture('sc_email', 'cus_kept', 'stale@example.invalid');
+
+    expect(fixture('run', kept, spare, 'kept')).toEqual({ error: 'merge_users_surecart_sync', started: true });
+    const state = fixture('inspect', kept, spare);
+    expect(state.kept.email, 'the kept account is not given an address another account holds').toBe('merge-spare@example.invalid');
+    expect(state.sc_emails.cus_kept, 'and SureCart was not touched').toBe('stale@example.invalid');
+    expect(state.spare, 'nothing was deleted').not.toBeNull();
+    fixture('delete', third);
+  });
+
   test('a merge that changes no customer email never depends on SureCart', () => {
     const { kept, spare } = fixture('seed', 'surecart-kept-only-down');
 

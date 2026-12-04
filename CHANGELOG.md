@@ -15,6 +15,10 @@ versioning.
   - If SureCart does not take the new email, each customer is given its own original address back and checked, and both accounts and their customer links go back to how they started, so a retry starts clean and the merge log keeps the real addresses. A merge that changes no customer's email never depends on SureCart.
   - If SureCart stops answering part-way, so it cannot be put back, the kept account keeps the new address SureCart was given, so WordPress and SureCart never disagree about where receipts go. The spare is not deleted.
   - Every customer SureCart has not confirmed is remembered from before anything moves, along with where the merge started, so a retry (even one that keeps the other account, or after a failed save) checks each of them, including a customer that moved across, before anything is deleted.
+  - On a retry after a merge stopped part-way, every customer either account started with is asked about again before anything is deleted, so a customer left behind that has bought since is never stranded.
+  - If a merge is undone, SureCart gets back the address it actually held for each customer, which can differ from the account's email.
+  - If an address an account started with was taken by someone else in the meantime, nothing is put back and the merge says so, instead of giving one address to two accounts.
+  - If SureCart stops answering, the message says receipts may still go to the old address until a retry succeeds.
   - A confirmation page opened before this change (with no customer shown on it) is not accepted; the preview is shown again.
   - If a customer buys something between the preview and the click, so a different customer would stay, the merge does not go ahead and the preview is shown again.
   - This is the same change as Enhance 2.31.0, for sites that run the plugin instead of the theme (such as WSO).
