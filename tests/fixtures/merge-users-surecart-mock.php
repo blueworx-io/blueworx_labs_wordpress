@@ -14,6 +14,7 @@
  *   sync_fails  True when saving an account does not reach the customer's email.
  *   down_after_save  True when SureCart takes an email update, then stops answering.
  *   buy_on_save Customer ID that makes a purchase as soon as an account is saved.
+ *   find_fails  Customer IDs SureCart cannot look up, while it answers everything else.
  *   refuse      Customer ID => an address SureCart will not give that customer,
  *               while it goes on answering everything else.
  *
@@ -206,6 +207,10 @@ namespace SureCart\Models {
 
 			if ( merge_fixture_surecart_is_down( $scenario ) ) {
 				return new \WP_Error( 'merge_fixture_down', 'SureCart is not answering.' );
+			}
+
+			if ( in_array( $id, (array) ( $scenario['find_fails'] ?? array() ), true ) ) {
+				return new \WP_Error( 'merge_fixture_find', 'SureCart cannot find that customer.' );
 			}
 
 			$emails           = \merge_fixture_surecart_emails();
