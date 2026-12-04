@@ -27,6 +27,10 @@ versioning.
   - A merge refuses, before anything moves, if SureCart cannot read a customer whose address saving the account would change. If a customer's address was never read, an undo says it cannot put everything back rather than claim it did.
   - The addresses given back to the two accounts when a merge is undone are each written only if still free at that moment, in one step.
   - A retry that is turned away no longer says "nothing has been changed" when an earlier try already moved things.
+  - If a customer buys while the merge is waiting on SureCart, or between two tries, the merge puts everything back as it was (SureCart, both sign-in addresses and both links, together) so the next try keeps the customer that bought. If that cannot be done, the customer links at least go back.
+  - A retry reads and notes the address SureCart holds for a customer it has not met before, so a failed retry gives that address back too.
+  - When a merge is undone, the two sign-in addresses go back together, and neither stays changed if the other cannot be written. A failed save never hands the spare an address another account has taken.
+  - A merge remembers that things already moved, so every blocked retry, including one blocked while SureCart is down, says the merge stopped part-way and not that nothing has been changed.
   - A confirmation page opened before this change (with no customer shown on it) is not accepted; the preview is shown again.
   - If a customer buys something between the preview and the click, so a different customer would stay, the merge does not go ahead and the preview is shown again.
   - This is the same change as Enhance 2.31.0, for sites that run the plugin instead of the theme (such as WSO).
