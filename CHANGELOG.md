@@ -4,35 +4,15 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
-## [1.106.0] - 2026-12-03
+## [1.106.0] - 2026-12-04
 
 ### Added
-- **Merge accounts: two accounts that each have a SureCart customer can now be merged** when only one of those customers has purchases. SureCart cannot move purchases from one customer to another, so the customer with purchases is the one kept, and the preview says which it is and which stays in SureCart without a link. If neither has purchases, the kept account's own customer stays.
-  - If both customers have purchases, the merge is still refused, now with a plain reason, and the links to open each customer in SureCart stay.
-  - If SureCart cannot say which customer has purchases, the merge is refused before anything changes.
-  - If a customer's email would change with the merge and SureCart cannot be asked, the merge stops before anything is moved, so no account is left half-merged. A site without SureCart is never held up by this.
-  - The merge stops, before the spare is deleted, if SureCart did not take the new email on a customer.
-  - If SureCart does not take the new email, each customer is given its own original address back and checked, and both accounts and their customer links go back to how they started, so a retry starts clean and the merge log keeps the real addresses. A merge that changes no customer's email never depends on SureCart.
-  - If SureCart stops answering part-way, so it cannot be put back, the kept account keeps the new address SureCart was given, so WordPress and SureCart never disagree about where receipts go. The spare is not deleted.
-  - Every customer SureCart has not confirmed is remembered from before anything moves, along with where the merge started, so a retry (even one that keeps the other account, or after a failed save) checks each of them, including a customer that moved across, before anything is deleted.
-  - On a retry after a merge stopped part-way, every customer either account started with is asked about again before anything is deleted, so a customer left behind that has bought since is never stranded.
-  - If a merge is undone, SureCart gets back the address it actually held for each customer, which can differ from the account's email.
-  - If an address an account started with was taken by someone else in the meantime, nothing is put back and the merge says so, instead of giving one address to two accounts.
-  - If SureCart stops answering, the message says receipts may still go to the old address until a retry succeeds.
-  - The customer left without a link is asked about once more just before the spare is deleted, so a purchase made while SureCart was being updated is never stranded.
-  - A retry that is turned away says the merge stopped part-way, not that nothing happened.
-  - Undoing a merge also gives back the address SureCart held for every linked customer, not only the ones that were told, since saving the account reaches them all.
-  - The address check before undoing a merge is made again right before WordPress is written, so an address taken in the meantime is never given to two accounts.
-  - If a customer buys just before the spare would be deleted, the merge stops and every customer is linked to the account that had it again, so the next try can keep the customer that bought.
-  - A merge refuses, before anything moves, if SureCart cannot read a customer whose address saving the account would change. If a customer's address was never read, an undo says it cannot put everything back rather than claim it did.
-  - The addresses given back to the two accounts when a merge is undone are each written only if still free at that moment, in one step.
-  - A retry that is turned away no longer says "nothing has been changed" when an earlier try already moved things.
-  - If a customer buys while the merge is waiting on SureCart, or between two tries, the merge puts everything back as it was (SureCart, both sign-in addresses and both links, together) so the next try keeps the customer that bought. If that cannot be done, the customer links at least go back.
-  - A retry reads and notes the address SureCart holds for a customer it has not met before, so a failed retry gives that address back too.
-  - When a merge is undone, the two sign-in addresses go back together, and neither stays changed if the other cannot be written. A failed save never hands the spare an address another account has taken.
-  - A merge remembers that things already moved, so every blocked retry, including one blocked while SureCart is down, says the merge stopped part-way and not that nothing has been changed.
-  - A confirmation page opened before this change (with no customer shown on it) is not accepted; the preview is shown again.
-  - If a customer buys something between the preview and the click, so a different customer would stay, the merge does not go ahead and the preview is shown again.
+- **Merge accounts: two accounts that each have a SureCart customer can now be merged** when only one of those customers has purchases. SureCart cannot move purchases between customers, so the one with purchases is kept and the other is left in SureCart without a link. The preview names the customer kept. If neither has purchases, the kept account's own customer stays.
+  - If both customers have purchases, the merge is refused with a plain reason, and nothing changes.
+  - SureCart is asked and updated before anything in WordPress changes. If SureCart cannot be asked, will not take the new email, or a customer buys something meanwhile, SureCart is put back and the merge stops with nothing changed.
+  - The two accounts' emails change together, so another account can never end up with the same address.
+  - If another account already has the email being taken, the merge stops before anything changes.
+  - Accounts left part-way by a test build of this feature are not merged again until an admin has checked them and cleared the note.
   - This is the same change as Enhance 2.31.0, for sites that run the plugin instead of the theme (such as WSO).
 
 ## [1.105.1] - 2026-12-01
