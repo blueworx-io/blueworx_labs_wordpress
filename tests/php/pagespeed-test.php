@@ -11,6 +11,7 @@
 // phpcs:disable Squiz.Commenting.FunctionComment, Squiz.Commenting.ClassComment, Squiz.Commenting.VariableComment -- Test stubs mirror core signatures.
 // phpcs:disable Generic.CodeAnalysis.UnusedFunctionParameter
 // phpcs:disable Generic.Files.OneObjectStructurePerFile
+// phpcs:disable WordPress.Security.NonceVerification -- The test sets the request by hand.
 
 require __DIR__ . '/stubs.php';
 
@@ -94,7 +95,10 @@ class Fake_Wpdb {
 		$rows = array();
 		foreach ( $GLOBALS['options'] as $name => $value ) {
 			if ( 0 === strpos( $name, rtrim( $prefix, '%' ) ) ) {
-				$rows[] = array( 'option_value' => $value );
+				$rows[] = array(
+					'option_name'  => $name,
+					'option_value' => $value,
+				);
 			}
 		}
 		return $rows;
@@ -908,11 +912,50 @@ unset( $GLOBALS['post_results'] );
 // Site Protection must let a report through to the key check, and nothing else.
 $GLOBALS['switches']['pagespeed_hub'] = true;
 $_SERVER['REQUEST_METHOD']            = 'POST';
+$_SERVER['CONTENT_TYPE']              = 'application/json';
+$_SERVER['SCRIPT_NAME']               = '/index.php';
 $_SERVER['REQUEST_URI']               = '/wp-json/blueworx/v1/speed-check';
 check( 'a report to the collector is exempt from Site Protection', blueworx_psi_hub_exempt_from_site_protection( true ), false );
 $_SERVER['REQUEST_URI'] = '/?rest_route=/blueworx/v1/speed-check';
 $_GET['rest_route']     = '/blueworx/v1/speed-check';
 check( 'by either kind of address', blueworx_psi_hub_exempt_from_site_protection( true ), false );
+$_SERVER['REQUEST_URI'] = '/index.php?rest_route=/blueworx/v1/speed-check';
+check( 'or through index.php', blueworx_psi_hub_exempt_from_site_protection( true ), false );
+
+// The same words on another script's address are not the route.
+$_SERVER['REQUEST_URI'] = '/wp-comments-post.php?rest_route=/blueworx/v1/speed-check';
+$_SERVER['SCRIPT_NAME'] = '/wp-comments-post.php';
+check( 'a comment form with the route in its query is not exempt', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI'] = '/wp-comments-post.php/wp-json/blueworx/v1/speed-check';
+check( 'nor an address that only ends with the route', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['SCRIPT_NAME'] = '/index.php';
+$_SERVER['REQUEST_URI'] = '/some-page/wp-json/blueworx/v1/speed-check';
+check( 'nor on a page that is not the site\'s own route', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI'] = '/shop/?rest_route=/blueworx/v1/speed-check';
+check( 'nor the route named on another page', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI']  = '/?rest_route=/blueworx/v1/speed-check';
+$_SERVER['CONTENT_TYPE'] = 'application/x-www-form-urlencoded';
+check( 'nor a form post', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['CONTENT_TYPE'] = 'application/json';
+
+// Nothing posted as a form field reaches another plugin from a report.
+$_POST    = array(
+	'register' => 'x',
+	'email'    => 'a@b.c',
+);
+$_REQUEST = array(
+	'register'   => 'x',
+	'rest_route' => '/blueworx/v1/speed-check',
+);
+blueworx_psi_hub_isolate_request();
+check( 'a report carries no form fields to anyone else', array( $_POST, $_REQUEST ), array( array(), array( 'rest_route' => '/blueworx/v1/speed-check' ) ) );
+$_POST                  = array( 'a' => 'b' );
+$_SERVER['REQUEST_URI'] = '/contact/';
+blueworx_psi_hub_isolate_request();
+check( 'any other request keeps its fields', $_POST, array( 'a' => 'b' ) );
+$_POST = array();
+
+$_SERVER['REQUEST_URI']    = '/?rest_route=/blueworx/v1/speed-check';
 $_SERVER['REQUEST_METHOD'] = 'GET';
 check( 'but not a read', blueworx_psi_hub_exempt_from_site_protection( true ), true );
 $_SERVER['REQUEST_METHOD'] = 'POST';
@@ -920,6 +963,7 @@ $_GET['rest_route']        = '/wp/v2/users';
 $_SERVER['REQUEST_URI']    = '/?rest_route=/wp/v2/users';
 check( 'nor any other address', blueworx_psi_hub_exempt_from_site_protection( true ), true );
 $_GET['rest_route']                   = '/blueworx/v1/speed-check';
+$_SERVER['REQUEST_URI']               = '/?rest_route=/blueworx/v1/speed-check';
 $GLOBALS['switches']['pagespeed_hub'] = false;
 check( 'nor when the collector is off', blueworx_psi_hub_exempt_from_site_protection( true ), true );
 $GLOBALS['switches']['pagespeed_hub'] = true;
@@ -940,5 +984,79 @@ foreach ( array( 'one', 'two', 'three' ) as $name ) {
 	);
 }
 check( 'three sites are three reports', count( blueworx_psi_hub_sites() ), 3 );
+
+// A path as the browser shows it, on a site in a folder.
+$GLOBALS['home_base'] = '/news';
+check( 'a path copied from the browser loses the folder once, when taken in', blueworx_psi_clean_path( '/news/contact/', true ), '/contact/' );
+check( 'a path with no folder is as it was', blueworx_psi_clean_path( '/contact/', true ), '/contact/' );
+check( 'the folder itself is the home page', blueworx_psi_clean_path( '/news', true ), '/' );
+check( 'a path already kept is left alone', blueworx_psi_clean_path( '/news/contact/' ), '/news/contact/' );
+$GLOBALS['menu_locations'] = array( 'primary' => 2 );
+$GLOBALS['menus']          = array( 2 => array( menu_item( '/news/contact/' ), menu_item( 'https://www.example-site.com/news/about/' ) ) );
+check( 'menu links lose the folder once, written either way', blueworx_psi_menu_paths(), array( '/contact/', '/about/' ) );
+$_POST = array( 'blueworx_psi_pages' => "/news/team/\n/news/news/archive/" );
+blueworx_save_pagespeed_settings();
+check( 'typed paths are saved below the folder, once', get_option( 'blueworx_psi_pages' ), "/team/\n/news/archive/" );
+$_POST = array();
+check( 'and are asked about at the right address', array_column( array_slice( blueworx_psi_jobs(), 2, 2 ), 'url' ), array( 'https://www.example-site.com/news/team/', 'https://www.example-site.com/news/team/' ) );
+unset( $GLOBALS['home_base'] );
+$GLOBALS['menu_locations'] = array();
+update_option( 'blueworx_psi_pages', '' );
+
+// Which sites are listed, and which are forgotten.
+clear_sites();
+for ( $i = 1; $i <= 305; $i++ ) {
+	update_option(
+		BLUEWORX_PSI_SITE_PREFIX . sprintf( '%04d', $i ),
+		array(
+			'site'    => "https://s$i.example.com/",
+			'name'    => "s$i",
+			'time'    => time() - $i,
+			'level'   => 70,
+			'results' => array(),
+			'flags'   => array(),
+		)
+	);
+}
+// The first site to have reported (the lowest row) reported most recently of all.
+update_option(
+	BLUEWORX_PSI_SITE_PREFIX . '0001',
+	array(
+		'site'    => 'https://s1.example.com/',
+		'name'    => 's1',
+		'time'    => time() + 5,
+		'level'   => 70,
+		'results' => array(),
+		'flags'   => array(),
+	)
+);
+$listed = blueworx_psi_hub_sites();
+check( 'no more than 300 are listed', count( $listed ), 300 );
+check( 'the newest report is first, whenever the site first reported', $listed[0]['name'], 's1' );
+check( 'the ones left out are the oldest reports', in_array( 's305', array_column( $listed, 'name' ), true ), false );
+update_option(
+	BLUEWORX_PSI_SITE_PREFIX . '0300',
+	array(
+		'site'    => 'https://old.example.com/',
+		'name'    => 'old',
+		'time'    => time() - 200 * DAY_IN_SECONDS,
+		'level'   => 70,
+		'results' => array(),
+		'flags'   => array(),
+	)
+);
+update_option(
+	BLUEWORX_PSI_SITE_PREFIX . '0301',
+	array(
+		'site'    => 'https://quiet.example.com/',
+		'name'    => 'quiet',
+		'time'    => time() - 60 * DAY_IN_SECONDS,
+		'level'   => 70,
+		'results' => array(),
+		'flags'   => array(),
+	)
+);
+check( 'a site silent for four months is forgotten, one silent for two is not', array( blueworx_psi_hub_forget_quiet(), isset( $GLOBALS['options'][ BLUEWORX_PSI_SITE_PREFIX . '0300' ] ), isset( $GLOBALS['options'][ BLUEWORX_PSI_SITE_PREFIX . '0301' ] ) ), array( 1, false, true ) );
+clear_sites();
 
 finish();

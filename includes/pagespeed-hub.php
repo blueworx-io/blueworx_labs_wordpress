@@ -33,6 +33,16 @@ const BLUEWORX_PSI_KEY_MIN = 24;
 const BLUEWORX_PSI_HUB_MAX_SITES = 300;
 
 /**
+ * The most reports read at once, before the newest are picked.
+ */
+const BLUEWORX_PSI_HUB_MAX_ROWS = 1000;
+
+/**
+ * A site that has not reported for this long is forgotten.
+ */
+const BLUEWORX_PSI_HUB_FORGET_AFTER = 120 * DAY_IN_SECONDS;
+
+/**
  * The start of the name of each site's report option.
  */
 const BLUEWORX_PSI_SITE_PREFIX = 'blueworx_psi_site_';
@@ -246,36 +256,74 @@ function blueworx_psi_hub_register_route() {
 add_action( 'rest_api_init', 'blueworx_psi_hub_register_route' );
 
 /**
+ * Whether this request is a report for the collector, and nothing else.
+ *
+ * Exactly the collector's route, on the front door of the site (index.php, so
+ * not wp-comments-post.php, admin-ajax.php or any other script), as a POST that
+ * says its body is JSON. The path must be the whole route: an address that only
+ * ends with it, or carries it as an extra query argument, is not.
+ *
+ * @return bool
+ */
+function blueworx_psi_hub_is_report_request() {
+	if ( ! blueworx_feature_enabled( 'pagespeed_hub' ) ) {
+		return false;
+	}
+
+	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
+	$type   = isset( $_SERVER['CONTENT_TYPE'] ) ? strtolower( sanitize_text_field( wp_unslash( $_SERVER['CONTENT_TYPE'] ) ) ) : '';
+	$script = isset( $_SERVER['SCRIPT_NAME'] ) ? basename( sanitize_text_field( wp_unslash( $_SERVER['SCRIPT_NAME'] ) ) ) : '';
+
+	if ( 'POST' !== $method || 0 !== strpos( $type, 'application/json' ) || 'index.php' !== $script ) {
+		return false;
+	}
+
+	$uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+	$path = '/' . trim( (string) wp_parse_url( $uri, PHP_URL_PATH ), '/' );
+	$base = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+
+	// The pretty address: the site's own, then /wp-json/ and the route.
+	if ( $base . '/wp-json/blueworx/v1/speed-check' === $path ) {
+		return true;
+	}
+
+	// The plain address: the site's front door, with the route named in the query.
+	$route = isset( $_GET['rest_route'] ) ? untrailingslashit( sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only compared with this route's name; the route checks the key.
+
+	return '/blueworx/v1/speed-check' === $route && in_array( $path, array( '' === $base ? '/' : $base, $base . '/index.php' ), true );
+}
+
+/**
  * Lets a report through Site Protection.
  *
- * Only this one address, only a POST, and only while the collector is on. Site
- * Protection runs before WordPress knows the request is for the REST API, and
- * would turn a signed-out site's report away before its key was looked at. The
- * route checks the key itself.
+ * Site Protection runs before WordPress knows the request is for the REST API,
+ * and would turn a signed-out site's report away before its key was looked at.
+ * The route checks the key itself.
  *
  * @param bool $applies Whether Site Protection applies to this request.
  * @return bool
  */
 function blueworx_psi_hub_exempt_from_site_protection( $applies ) {
-	if ( ! $applies || ! blueworx_feature_enabled( 'pagespeed_hub' ) ) {
-		return $applies;
-	}
-
-	$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
-
-	if ( 'POST' !== $method ) {
-		return $applies;
-	}
-
-	$route = isset( $_GET['rest_route'] ) ? untrailingslashit( sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only compared with this route's name; the route checks the key.
-	$uri   = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_parse_url( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ), PHP_URL_PATH ) : '';
-
-	if ( '/blueworx/v1/speed-check' === $route || (bool) preg_match( '#/wp-json/blueworx/v1/speed-check/?$#', $uri ) ) {
-		return false;
-	}
-
-	return $applies;
+	return $applies && blueworx_psi_hub_is_report_request() ? false : $applies;
 }
+
+/**
+ * Leaves a report's request with nothing for another plugin's form handling.
+ *
+ * Plugins that handle forms as WordPress starts (a shop's account sign-up, say)
+ * read the posted fields. A report has none of its own, so any that arrive are
+ * dropped before they can be read.
+ *
+ * @return void
+ */
+function blueworx_psi_hub_isolate_request() {
+	if ( blueworx_psi_hub_is_report_request() ) {
+		$_POST    = array();
+		$_FILES   = array();
+		$_REQUEST = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Nothing is read from it here.
+	}
+}
+add_action( 'plugins_loaded', 'blueworx_psi_hub_isolate_request', 0 );
 add_filter( 'blueworx_site_protection_applies', 'blueworx_psi_hub_exempt_from_site_protection' );
 
 /**
@@ -389,18 +437,19 @@ function blueworx_psi_hub_store( $payload ) {
 }
 
 /**
- * Every site's latest report.
+ * Every site's latest report, the newest first.
  *
+ * @param bool $all Every report there is, not only the newest ones that are listed.
  * @return array[] Reports.
  */
-function blueworx_psi_hub_sites() {
+function blueworx_psi_hub_sites( $all = false ) {
 	global $wpdb;
 
 	$rows  = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The reports are one option each; they are found by their shared name.
 		$wpdb->prepare(
-			"SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_id DESC LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table name is core's own.
+			"SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s LIMIT %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- The table name is core's own.
 			$wpdb->esc_like( BLUEWORX_PSI_SITE_PREFIX ) . '%',
-			BLUEWORX_PSI_HUB_MAX_SITES
+			BLUEWORX_PSI_HUB_MAX_ROWS
 		),
 		ARRAY_A
 	);
@@ -410,11 +459,21 @@ function blueworx_psi_hub_sites() {
 		$site = maybe_unserialize( $row['option_value'] );
 
 		if ( is_array( $site ) && isset( $site['site'], $site['name'], $site['time'], $site['level'], $site['results'], $site['flags'] ) && is_array( $site['results'] ) && is_array( $site['flags'] ) ) {
-			$sites[] = $site;
+			$site['option'] = (string) $row['option_name'];
+			$sites[]        = $site;
 		}
 	}
 
-	return $sites;
+	// The newest reports first, by the time each was made: a row's place in the
+	// table is when the site first reported, which says nothing about now.
+	usort(
+		$sites,
+		static function ( $a, $b ) {
+			return (int) $b['time'] <=> (int) $a['time'];
+		}
+	);
+
+	return $all ? $sites : array_slice( $sites, 0, BLUEWORX_PSI_HUB_MAX_SITES );
 }
 
 /**
@@ -526,11 +585,30 @@ function blueworx_psi_digest_text( $sites, $now = null ) {
 }
 
 /**
+ * Forgets the sites that have not reported for a long time, so the list does not only grow.
+ *
+ * @return int How many were forgotten.
+ */
+function blueworx_psi_hub_forget_quiet() {
+	$gone = 0;
+
+	foreach ( blueworx_psi_hub_sites( true ) as $site ) {
+		if ( (int) $site['time'] < time() - BLUEWORX_PSI_HUB_FORGET_AFTER && 0 === strpos( $site['option'], BLUEWORX_PSI_SITE_PREFIX ) ) {
+			delete_option( $site['option'] );
+			++$gone;
+		}
+	}
+
+	return $gone;
+}
+
+/**
  * Sends the combined email.
  *
  * @return bool Whether the mail was accepted.
  */
 function blueworx_psi_digest_send() {
+	blueworx_psi_hub_forget_quiet();
 	$sites = blueworx_psi_hub_sites();
 	$text  = blueworx_psi_digest_text( $sites );
 	$sent  = wp_mail( blueworx_speed_report_recipient(), 'Weekly Google speed checks', $text );

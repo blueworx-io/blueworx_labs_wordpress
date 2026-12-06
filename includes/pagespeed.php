@@ -124,6 +124,28 @@ function blueworx_psi_site_is_public() {
 }
 
 /**
+ * A path as a browser shows it, below the folder the site lives in.
+ *
+ * On a site at /news/, /news/contact/ is the page /contact/ of that site.
+ *
+ * @param string $path A path beginning with a slash.
+ * @return string The path below the folder, or the path as it was on a site in no folder.
+ */
+function blueworx_psi_below_folder( $path ) {
+	$base = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+
+	if ( '' === $base ) {
+		return $path;
+	}
+
+	if ( $path === $base ) {
+		return '/';
+	}
+
+	return 0 === strpos( $path, $base . '/' ) ? substr( $path, strlen( $base ) ) : $path;
+}
+
+/**
  * Turns whatever was typed for a page into a clean path on this site.
  *
  * An address on this site loses its host and (on a site in a folder) the folder,
@@ -131,10 +153,11 @@ function blueworx_psi_site_is_public() {
  * address, and is left as it is. The query string is kept, because on plain
  * permalinks it is what names the page (/?page_id=42). The fragment is dropped.
  *
- * @param string $line An address or a path.
+ * @param string $line  An address or a path.
+ * @param bool   $entry True when the path is being taken in (typed on the screen, or a link in a menu), as it appears in a browser: on a site in a folder it then loses the folder, once. False for a path already kept, which is relative to the site's address and is left as it is.
  * @return string A path beginning with a slash, or an empty string when it is not one of this site's.
  */
-function blueworx_psi_clean_path( $line ) {
+function blueworx_psi_clean_path( $line, $entry = false ) {
 	$line = trim( (string) $line );
 
 	if ( '' === $line ) {
@@ -155,21 +178,16 @@ function blueworx_psi_clean_path( $line ) {
 		$query = (string) wp_parse_url( $line, PHP_URL_QUERY );
 		$path  = '' === $path ? '/' : $path;
 
-		// A site in a folder: the path below the folder, taken off once.
-		$base = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
-
-		if ( '' !== $base ) {
-			if ( $path === $base ) {
-				$path = '/';
-			} elseif ( 0 === strpos( $path, $base . '/' ) ) {
-				$path = substr( $path, strlen( $base ) );
-			}
-		}
+		$path = blueworx_psi_below_folder( $path );
 	} else {
 		$line  = (string) strtok( $line, '#' );
 		$parts = explode( '?', $line, 2 );
-		$path  = $parts[0];
+		$path  = '/' . ltrim( $parts[0], '/' );
 		$query = isset( $parts[1] ) ? $parts[1] : '';
+
+		if ( $entry ) {
+			$path = blueworx_psi_below_folder( $path );
+		}
 	}
 
 	$path = '/' . ltrim( $path, '/' );
@@ -228,7 +246,7 @@ function blueworx_psi_menu_paths( $limit = 3 ) {
 				continue;
 			}
 
-			$path = blueworx_psi_clean_path( (string) $item->url );
+			$path = blueworx_psi_clean_path( (string) $item->url, true );
 
 			if ( '' !== $path && '/' !== $path && ! in_array( $path, $paths, true ) ) {
 				$paths[] = $path;
@@ -940,7 +958,7 @@ function blueworx_save_pagespeed_settings() {
 		$clean = array();
 
 		foreach ( is_array( $lines ) ? $lines : array() as $line ) {
-			$path = blueworx_psi_clean_path( $line );
+			$path = blueworx_psi_clean_path( $line, true );
 
 			if ( '' !== $path && '/' !== $path && ! in_array( $path, $clean, true ) ) {
 				$clean[] = $path;
@@ -1246,7 +1264,7 @@ function blueworx_psi_detail_html() {
 						'mono'  => true,
 					)
 				),
-				'help'    => __( 'One address per line, such as /contact. The home page is always checked, on a phone and on a desktop. Leave this empty to check the first three links of the main menu. Up to four.', 'blueworx-labs-wordpress' ),
+				'help'    => __( 'One address per line, such as /contact, as it shows in your browser. The home page is always checked, on a phone and on a desktop. Leave this empty to check the first three links of the main menu. Up to four.', 'blueworx-labs-wordpress' ),
 			)
 		) . blueworx_ds_field(
 			array(
