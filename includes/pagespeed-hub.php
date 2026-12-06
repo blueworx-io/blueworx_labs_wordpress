@@ -278,19 +278,27 @@ function blueworx_psi_hub_is_report_request() {
 		return false;
 	}
 
+	// Nothing may steer the request somewhere else. WordPress lets a rest_route in
+	// the query, a _method, or a method-override header replace what the address
+	// says, and a query can drive other plugins' handlers. A report's address
+	// carries nothing but (on the plain kind) the route itself.
+	if ( isset( $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] ) || isset( $_GET['_method'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only looked for, never read.
+		return false;
+	}
+
 	$uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
 	$path = '/' . trim( (string) wp_parse_url( $uri, PHP_URL_PATH ), '/' );
 	$base = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
 
 	// The pretty address: the site's own, then /wp-json/ and the route.
 	if ( $base . '/wp-json/blueworx/v1/speed-check' === $path ) {
-		return true;
+		return array() === $_GET && '' === (string) wp_parse_url( $uri, PHP_URL_QUERY ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only counted.
 	}
 
-	// The plain address: the site's front door, with the route named in the query.
+	// The plain address: the site's front door, with the route named in the query, and no other argument.
 	$route = isset( $_GET['rest_route'] ) ? untrailingslashit( sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only compared with this route's name; the route checks the key.
 
-	return '/blueworx/v1/speed-check' === $route && in_array( $path, array( '' === $base ? '/' : $base, $base . '/index.php' ), true );
+	return array( 'rest_route' ) === array_keys( $_GET ) && '/blueworx/v1/speed-check' === $route && in_array( $path, array( '' === $base ? '/' : $base, $base . '/index.php' ), true ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only the names of the arguments are counted.
 }
 
 /**

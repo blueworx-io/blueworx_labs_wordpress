@@ -226,6 +226,30 @@ function blueworx_psi_menu_ids() {
 }
 
 /**
+ * The saved pages as the box shows them: as a browser shows them.
+ *
+ * What is kept is relative to the site's address. The box takes in browser
+ * paths, so what it shows is put back below the folder; saving the screen again
+ * then gives the same pages and never takes the folder off twice.
+ *
+ * @return string One path per line.
+ */
+function blueworx_psi_pages_for_box() {
+	$base  = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+	$lines = array();
+
+	foreach ( (array) preg_split( '/\R/', (string) get_option( 'blueworx_psi_pages', '' ) ) as $line ) {
+		$line = trim( (string) $line );
+
+		if ( '' !== $line ) {
+			$lines[] = $base . $line;
+		}
+	}
+
+	return implode( "\n", $lines );
+}
+
+/**
  * The first few top-level links of the main menu, as paths.
  *
  * @param int $limit How many.
@@ -1259,7 +1283,7 @@ function blueworx_psi_detail_html() {
 					array(
 						'name'  => 'blueworx_psi_pages',
 						'id'    => 'blueworx_psi_pages',
-						'value' => (string) get_option( 'blueworx_psi_pages', '' ),
+						'value' => blueworx_psi_pages_for_box(),
 						'rows'  => 4,
 						'mono'  => true,
 					)

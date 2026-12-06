@@ -922,6 +922,36 @@ check( 'by either kind of address', blueworx_psi_hub_exempt_from_site_protection
 $_SERVER['REQUEST_URI'] = '/index.php?rest_route=/blueworx/v1/speed-check';
 check( 'or through index.php', blueworx_psi_hub_exempt_from_site_protection( true ), false );
 
+// Nothing may steer a report's request elsewhere.
+$_SERVER['REQUEST_URI'] = '/wp-json/blueworx/v1/speed-check?rest_route=/wp/v2/posts&_method=GET';
+$_GET                   = array(
+	'rest_route' => '/wp/v2/posts',
+	'_method'    => 'GET',
+);
+check( 'the collector address with another route in its query is not exempt', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI'] = '/wp-json/blueworx/v1/speed-check?x=1';
+$_GET                   = array( 'x' => '1' );
+check( 'nor with any query at all', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI'] = '/?rest_route=/blueworx/v1/speed-check&add-to-cart=12';
+$_GET                   = array(
+	'rest_route'  => '/blueworx/v1/speed-check',
+	'add-to-cart' => '12',
+);
+check( 'the plain address with another argument is not exempt', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_GET = array(
+	'rest_route' => '/blueworx/v1/speed-check',
+	'_method'    => 'GET',
+);
+check( 'nor with a method override in the query', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI']                 = '/?rest_route=/blueworx/v1/speed-check';
+$_GET                                   = array( 'rest_route' => '/blueworx/v1/speed-check' );
+$_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] = 'GET';
+check( 'nor with a method override header', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+unset( $_SERVER['HTTP_X_HTTP_METHOD_OVERRIDE'] );
+$_SERVER['REQUEST_URI'] = '/wp-json/blueworx/v1/speed-check';
+$_GET                   = array();
+check( 'a clean report is still exempt', blueworx_psi_hub_exempt_from_site_protection( true ), false );
+
 // The same words on another script's address are not the route.
 $_SERVER['REQUEST_URI'] = '/wp-comments-post.php?rest_route=/blueworx/v1/speed-check';
 $_SERVER['SCRIPT_NAME'] = '/wp-comments-post.php';
@@ -939,11 +969,13 @@ check( 'nor a form post', blueworx_psi_hub_exempt_from_site_protection( true ), 
 $_SERVER['CONTENT_TYPE'] = 'application/json';
 
 // Nothing posted as a form field reaches another plugin from a report.
-$_POST    = array(
+$_SERVER['REQUEST_URI'] = '/?rest_route=/blueworx/v1/speed-check';
+$_GET                   = array( 'rest_route' => '/blueworx/v1/speed-check' );
+$_POST                  = array(
 	'register' => 'x',
 	'email'    => 'a@b.c',
 );
-$_REQUEST = array(
+$_REQUEST               = array(
 	'register'   => 'x',
 	'rest_route' => '/blueworx/v1/speed-check',
 );
@@ -1001,6 +1033,45 @@ $_POST = array();
 check( 'and are asked about at the right address', array_column( array_slice( blueworx_psi_jobs(), 2, 2 ), 'url' ), array( 'https://www.example-site.com/news/team/', 'https://www.example-site.com/news/team/' ) );
 unset( $GLOBALS['home_base'] );
 $GLOBALS['menu_locations'] = array();
+update_option( 'blueworx_psi_pages', '' );
+
+// Saving the screen again does not take the folder off twice.
+$GLOBALS['home_base'] = '/news';
+update_option(
+	'blueworx_psi_pages',
+	'/news/archive/
+/team/'
+);
+check(
+	'the box shows the pages as a browser does',
+	blueworx_psi_pages_for_box(),
+	'/news/news/archive/
+/news/team/'
+);
+$_POST = array( 'blueworx_psi_pages' => blueworx_psi_pages_for_box() );
+blueworx_save_pagespeed_settings();
+check(
+	'and saving what it shows changes nothing',
+	get_option( 'blueworx_psi_pages' ),
+	'/news/archive/
+/team/'
+);
+$_POST = array( 'blueworx_psi_pages' => blueworx_psi_pages_for_box() );
+blueworx_save_pagespeed_settings();
+check(
+	'however many times',
+	get_option( 'blueworx_psi_pages' ),
+	'/news/archive/
+/team/'
+);
+$_POST = array();
+unset( $GLOBALS['home_base'] );
+check(
+	'on a site in no folder the box shows them as kept',
+	blueworx_psi_pages_for_box(),
+	'/news/archive/
+/team/'
+);
 update_option( 'blueworx_psi_pages', '' );
 
 // Which sites are listed, and which are forgotten.
