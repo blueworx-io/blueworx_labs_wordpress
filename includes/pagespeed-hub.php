@@ -286,7 +286,16 @@ function blueworx_psi_hub_is_report_request() {
 		return false;
 	}
 
-	$uri  = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+	// The address is compared as it came, not as a text cleaner would leave it:
+	// the cleaner takes out %xx and <tags>, which WordPress would have read, so
+	// the address compared would not be the address followed. Anything holding
+	// either is not a report.
+	$uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Compared as it is with a fixed address; nothing is kept or output.
+
+	if ( false !== strpos( $uri, '%' ) || false !== strpbrk( $uri, '<>' ) ) {
+		return false;
+	}
+
 	$path = '/' . trim( (string) wp_parse_url( $uri, PHP_URL_PATH ), '/' );
 	$base = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
 
@@ -296,7 +305,13 @@ function blueworx_psi_hub_is_report_request() {
 	}
 
 	// The plain address: the site's front door, with the route named in the query, and no other argument.
-	$route = isset( $_GET['rest_route'] ) ? untrailingslashit( sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only compared with this route's name; the route checks the key.
+	$route = isset( $_GET['rest_route'] ) && is_string( $_GET['rest_route'] ) ? (string) wp_unslash( $_GET['rest_route'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Compared as it is with a fixed route; nothing is kept or output.
+
+	if ( false !== strpos( $route, '%' ) || false !== strpbrk( $route, '<>' ) ) {
+		return false;
+	}
+
+	$route = untrailingslashit( $route );
 
 	return array( 'rest_route' ) === array_keys( $_GET ) && '/blueworx/v1/speed-check' === $route && in_array( $path, array( '' === $base ? '/' : $base, $base . '/index.php' ), true ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only the names of the arguments are counted.
 }

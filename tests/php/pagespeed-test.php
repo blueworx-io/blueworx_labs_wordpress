@@ -952,6 +952,26 @@ $_SERVER['REQUEST_URI'] = '/wp-json/blueworx/v1/speed-check';
 $_GET                   = array();
 check( 'a clean report is still exempt', blueworx_psi_hub_exempt_from_site_protection( true ), false );
 
+// The address is read as it came, not as a text cleaner would leave it.
+$_SERVER['REQUEST_URI'] = '/wp-json/%62lueworx/v1/speed-check';
+$_GET                   = array();
+check( 'an encoded address is not exempt', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI'] = '/wp-json/%2Fwp%2Fv2%2Ftemplates%2Fx%2Fblueworx/v1/speed-check';
+check( 'nor one that only spells the route once decoded', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI'] = '/wp-json/<b>/blueworx/v1/speed-check';
+check( 'nor one with a tag in it that a cleaner would take out', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_SERVER['REQUEST_URI'] = '/?rest_route=/blueworx/v1/speed-check';
+$_GET                   = array( 'rest_route' => '/x/%2Fblueworx/v1/speed-check' );
+check( 'a route with encoded characters in the query is not exempt', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_GET = array( 'rest_route' => '/<i>/blueworx/v1/speed-check' );
+check( 'nor one with a tag', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_GET = array( 'rest_route' => array( '/blueworx/v1/speed-check' ) );
+check( 'nor one given as a list', blueworx_psi_hub_exempt_from_site_protection( true ), true );
+$_GET = array( 'rest_route' => '/blueworx/v1/speed-check/' );
+check( 'a trailing slash on the plain route is fine', blueworx_psi_hub_exempt_from_site_protection( true ), false );
+$_SERVER['REQUEST_URI'] = '/wp-json/blueworx/v1/speed-check';
+$_GET                   = array();
+
 // The same words on another script's address are not the route.
 $_SERVER['REQUEST_URI'] = '/wp-comments-post.php?rest_route=/blueworx/v1/speed-check';
 $_SERVER['SCRIPT_NAME'] = '/wp-comments-post.php';
