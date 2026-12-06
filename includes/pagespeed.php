@@ -41,6 +41,16 @@ const BLUEWORX_PSI_STEP_HOOK = 'blueworx_pagespeed_step';
 const BLUEWORX_PSI_HISTORY_MAX = 26;
 
 /**
+ * How long a round may take from start to finish before it is given up.
+ */
+const BLUEWORX_PSI_RUN_MAX_AGE = 2 * DAY_IN_SECONDS;
+
+/**
+ * How many times one check is started before it is written down as failed.
+ */
+const BLUEWORX_PSI_CHECK_TRIES = 2;
+
+/**
  * The value of a setting that may also be fixed in wp-config.php.
  *
  * A constant wins, so a key can be kept out of the database altogether.
@@ -116,6 +126,11 @@ function blueworx_psi_site_is_public() {
 /**
  * Turns whatever was typed for a page into a clean path on this site.
  *
+ * An address on this site loses its host and (on a site in a folder) the folder,
+ * once. A path without a host is taken as already relative to this site's
+ * address, and is left as it is. The query string is kept, because on plain
+ * permalinks it is what names the page (/?page_id=42). The fragment is dropped.
+ *
  * @param string $line An address or a path.
  * @return string A path beginning with a slash, or an empty string when it is not one of this site's.
  */
@@ -126,6 +141,8 @@ function blueworx_psi_clean_path( $line ) {
 		return '';
 	}
 
+	$query = '';
+
 	if ( preg_match( '#^https?://#i', $line ) ) {
 		$home = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
 		$host = strtolower( (string) wp_parse_url( $line, PHP_URL_HOST ) );
@@ -134,25 +151,60 @@ function blueworx_psi_clean_path( $line ) {
 			return '';
 		}
 
-		$line = (string) wp_parse_url( $line, PHP_URL_PATH );
+		$path  = (string) wp_parse_url( $line, PHP_URL_PATH );
+		$query = (string) wp_parse_url( $line, PHP_URL_QUERY );
+		$path  = '' === $path ? '/' : $path;
+
+		// A site in a folder: the path below the folder, taken off once.
+		$base = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+
+		if ( '' !== $base ) {
+			if ( $path === $base ) {
+				$path = '/';
+			} elseif ( 0 === strpos( $path, $base . '/' ) ) {
+				$path = substr( $path, strlen( $base ) );
+			}
+		}
+	} else {
+		$line  = (string) strtok( $line, '#' );
+		$parts = explode( '?', $line, 2 );
+		$path  = $parts[0];
+		$query = isset( $parts[1] ) ? $parts[1] : '';
 	}
 
-	$line = (string) strtok( $line, '?#' );
-	$line = '/' . ltrim( $line, '/' );
+	$path = '/' . ltrim( $path, '/' );
 
 	// Letters, numbers and the usual address characters only.
-	if ( preg_match( '#[^A-Za-z0-9\-._~/%]#', $line ) || false !== strpos( $line, '..' ) ) {
+	if ( preg_match( '#[^A-Za-z0-9\-._~/%]#', $path ) || false !== strpos( $path, '..' ) || preg_match( '#[^A-Za-z0-9\-._~%&=+,]#', $query ) ) {
 		return '';
 	}
 
-	// A site in a folder keeps its folder: the path is below the home address.
-	$base = rtrim( (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ), '/' );
+	return $path . ( '' !== $query ? '?' . $query : '' );
+}
 
-	if ( '' !== $base && 0 === strpos( $line, $base . '/' ) ) {
-		$line = substr( $line, strlen( $base ) );
+/**
+ * The menu locations to look in, the theme's main navigation first.
+ *
+ * A footer or social menu is only used when nothing else has links.
+ *
+ * @return int[] Menu ids.
+ */
+function blueworx_psi_menu_ids() {
+	$main  = array();
+	$other = array();
+	$last  = array();
+
+	foreach ( array_filter( (array) get_nav_menu_locations() ) as $location => $menu_id ) {
+		if ( preg_match( '/primary|main|header|^menu-1$/i', (string) $location ) ) {
+			$main[] = (int) $menu_id;
+		} elseif ( preg_match( '/footer|social|utility|legal|mobile/i', (string) $location ) ) {
+			$last[] = (int) $menu_id;
+		} else {
+			$other[] = (int) $menu_id;
+		}
 	}
 
-	return $line;
+	return array_values( array_unique( array_merge( $main, $other, $last ) ) );
 }
 
 /**
@@ -168,7 +220,7 @@ function blueworx_psi_menu_paths( $limit = 3 ) {
 
 	$paths = array();
 
-	foreach ( array_filter( (array) get_nav_menu_locations() ) as $menu_id ) {
+	foreach ( blueworx_psi_menu_ids() as $menu_id ) {
 		$items = wp_get_nav_menu_items( $menu_id );
 
 		foreach ( is_array( $items ) ? $items : array() as $item ) {
@@ -310,7 +362,7 @@ function blueworx_psi_parse( $data ) {
 	$refs   = isset( $cats['performance']['auditRefs'] ) && is_array( $cats['performance']['auditRefs'] ) ? $cats['performance']['auditRefs'] : array();
 
 	foreach ( $refs as $ref ) {
-		if ( isset( $ref['id'], $ref['group'] ) && in_array( $ref['group'], array( 'load-opportunities', 'diagnostics' ), true ) ) {
+		if ( isset( $ref['id'], $ref['group'] ) && in_array( $ref['group'], array( 'load-opportunities', 'diagnostics', 'insights' ), true ) ) {
 			$ranked[ $ref['id'] ] = true;
 		}
 	}
@@ -318,7 +370,26 @@ function blueworx_psi_parse( $data ) {
 	$fix = array();
 
 	foreach ( $audits as $id => $audit ) {
-		if ( ! isset( $ranked[ $id ] ) || ! isset( $audit['score'] ) || ! is_numeric( $audit['score'] ) || (float) $audit['score'] >= 0.9 ) {
+		if ( ! isset( $ranked[ $id ] ) || ! is_array( $audit ) ) {
+			continue;
+		}
+
+		// Older audits say what they would save in details; the newer insights
+		// (Lighthouse 13) say it per measure, in metricSavings.
+		$saves = isset( $audit['details']['overallSavingsMs'] ) && is_numeric( $audit['details']['overallSavingsMs'] ) ? (int) round( (float) $audit['details']['overallSavingsMs'] ) : 0;
+
+		if ( isset( $audit['metricSavings'] ) && is_array( $audit['metricSavings'] ) ) {
+			foreach ( array( 'LCP', 'FCP', 'TBT', 'INP' ) as $measure ) {
+				if ( isset( $audit['metricSavings'][ $measure ] ) && is_numeric( $audit['metricSavings'][ $measure ] ) ) {
+					$saves = max( $saves, (int) round( (float) $audit['metricSavings'][ $measure ] ) );
+				}
+			}
+		}
+
+		$has_score = isset( $audit['score'] ) && is_numeric( $audit['score'] );
+
+		// Failing, or (for an insight with no score of its own) saving real time.
+		if ( $has_score ? (float) $audit['score'] >= 0.9 : $saves < 50 ) {
 			continue;
 		}
 
@@ -326,7 +397,7 @@ function blueworx_psi_parse( $data ) {
 			'id'     => sanitize_key( (string) $id ),
 			'title'  => blueworx_psi_clean_text( isset( $audit['title'] ) ? $audit['title'] : $id, 100 ),
 			'detail' => blueworx_psi_clean_text( isset( $audit['displayValue'] ) ? $audit['displayValue'] : '', 60 ),
-			'saves'  => isset( $audit['details']['overallSavingsMs'] ) ? (int) round( (float) $audit['details']['overallSavingsMs'] ) : 0,
+			'saves'  => $saves,
 		);
 	}
 
@@ -421,19 +492,21 @@ function blueworx_psi_request( $url, $strategy ) {
 function blueworx_psi_run() {
 	$run = get_option( 'blueworx_psi_run', null );
 
-	return is_array( $run ) && isset( $run['queue'], $run['results'], $run['updated'] ) ? $run : null;
+	return is_array( $run ) && isset( $run['queue'], $run['results'], $run['started'] ) ? $run : null;
 }
 
 /**
- * Whether a round is under way. One that has made no progress for two hours is
- * treated as dead, so a crashed round cannot block every later one.
+ * Whether a round is under way. One that is still not finished two days after it
+ * began is given up, so a round that can never finish cannot block every later
+ * one. A slow site (one whose scheduled jobs only run when somebody visits) is
+ * not given up on sooner: its steps may each be hours late.
  *
  * @return bool
  */
 function blueworx_psi_running() {
 	$run = blueworx_psi_run();
 
-	return null !== $run && (int) $run['updated'] > time() - ( 2 * HOUR_IN_SECONDS );
+	return null !== $run && (int) $run['started'] > time() - BLUEWORX_PSI_RUN_MAX_AGE;
 }
 
 /**
@@ -443,6 +516,20 @@ function blueworx_psi_running() {
  */
 function blueworx_psi_step_delay() {
 	return max( 0, (int) apply_filters( 'blueworx_psi_step_delay', 20 ) );
+}
+
+/**
+ * How long after a check begins before it is taken to have been cut short.
+ *
+ * WordPress takes a job off its list before running it, so a check the host
+ * stopped half way would leave nothing to carry the round on. Each check
+ * therefore books a second job first, which only runs if the check never ended.
+ * Google is given two minutes, so this is longer.
+ *
+ * @return int Seconds.
+ */
+function blueworx_psi_recover_after() {
+	return max( 60, (int) apply_filters( 'blueworx_psi_recover_after', 5 * MINUTE_IN_SECONDS ) );
 }
 
 /**
@@ -498,19 +585,47 @@ function blueworx_psi_step() {
 		return;
 	}
 
-	if ( ! blueworx_feature_enabled( 'pagespeed' ) || (int) $run['updated'] <= time() - ( 2 * HOUR_IN_SECONDS ) ) {
+	if ( ! blueworx_feature_enabled( 'pagespeed' ) || (int) $run['started'] <= time() - BLUEWORX_PSI_RUN_MAX_AGE ) {
 		delete_option( 'blueworx_psi_run' );
+		wp_clear_scheduled_hook( BLUEWORX_PSI_STEP_HOOK );
 		return;
+	}
+
+	// A check that began and never ended was cut short (the host stopped it).
+	// It is tried once more, then written down as not finished, so one page that
+	// always kills the worker cannot hold the round up for ever.
+	if ( ! empty( $run['current'] ) && is_array( $run['current'] ) ) {
+		$lost = $run['current'];
+		unset( $run['current'] );
+
+		if ( (int) $lost['tries'] >= BLUEWORX_PSI_CHECK_TRIES ) {
+			$run['results'][] = array(
+				'path'     => $lost['path'],
+				'strategy' => $lost['strategy'],
+				'error'    => 'The check did not finish.',
+			);
+		} else {
+			array_unshift( $run['queue'], $lost );
+		}
 	}
 
 	$job = array_shift( $run['queue'] );
 
 	if ( is_array( $job ) ) {
-		$got = blueworx_psi_request( $job['url'], $job['strategy'] );
+		++$job['tries'];
+		$run['current'] = $job;
+		$run['updated'] = time();
+		update_option( 'blueworx_psi_run', $run, false );
 
-		if ( isset( $got['error'] ) && ! empty( $got['transient'] ) && (int) $job['tries'] < 1 ) {
-			// One more go, after the others: a busy moment often passes.
-			++$job['tries'];
+		// The job that carries the round on if this one is cut short.
+		wp_clear_scheduled_hook( BLUEWORX_PSI_STEP_HOOK );
+		wp_schedule_single_event( time() + blueworx_psi_recover_after(), BLUEWORX_PSI_STEP_HOOK );
+
+		$got = blueworx_psi_request( $job['url'], $job['strategy'] );
+		unset( $run['current'] );
+
+		if ( isset( $got['error'] ) && ! empty( $got['transient'] ) && (int) $job['tries'] < BLUEWORX_PSI_CHECK_TRIES ) {
+			// Another go, after the others: a busy moment often passes.
 			$run['queue'][] = $job;
 		} else {
 			unset( $got['transient'] );
@@ -525,6 +640,7 @@ function blueworx_psi_step() {
 	}
 
 	$run['updated'] = time();
+	wp_clear_scheduled_hook( BLUEWORX_PSI_STEP_HOOK );
 
 	if ( $run['queue'] ) {
 		update_option( 'blueworx_psi_run', $run, false );
@@ -735,6 +851,11 @@ function blueworx_psi_sync_schedule() {
 	$next = wp_next_scheduled( BLUEWORX_PSI_HOOK );
 
 	if ( blueworx_feature_enabled( 'pagespeed' ) ) {
+		// A round whose next step was lost (a cleared cron list, say) is carried on.
+		if ( blueworx_psi_running() && ! wp_next_scheduled( BLUEWORX_PSI_STEP_HOOK ) ) {
+			wp_schedule_single_event( time(), BLUEWORX_PSI_STEP_HOOK );
+		}
+
 		if ( ! $next ) {
 			$spread = (int) ( (int) sprintf( '%u', crc32( home_url( '/' ) ) ) % ( 6 * HOUR_IN_SECONDS ) );
 
@@ -814,7 +935,8 @@ function blueworx_save_pagespeed_settings() {
 	}
 
 	if ( isset( $_POST['blueworx_psi_pages'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified by the calling handler.
-		$lines = preg_split( '/\R/', sanitize_textarea_field( wp_unslash( $_POST['blueworx_psi_pages'] ) ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Verified by the calling handler.
+		// Every line goes through the path check, which keeps only address characters. The usual text cleaner is not used: it would take the %C3 out of /caf%C3%A9/.
+		$lines = preg_split( '/\R/', (string) wp_unslash( $_POST['blueworx_psi_pages'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Verified by the calling handler; each line is cleaned by blueworx_psi_clean_path().
 		$clean = array();
 
 		foreach ( is_array( $lines ) ? $lines : array() as $line ) {
@@ -992,9 +1114,43 @@ function blueworx_psi_results_html( $history ) {
 		$rows
 	);
 
+	// Why a check failed, which pages are flagged, and what Google says to fix first.
+	$flagged = array();
+
+	foreach ( $last['flags'] as $flag ) {
+		$flagged[ $flag['strategy'] . ' ' . $flag['path'] ] = blueworx_psi_flag_line( $flag, (int) $last['level'] );
+	}
+
+	$notes = array();
+
+	foreach ( $last['results'] as $row ) {
+		$term = $row['path'] . ( 'desktop' === $row['strategy'] ? ' (desktop)' : ' (phone)' );
+
+		if ( isset( $row['error'] ) ) {
+			$notes[ $term ] = esc_html( sprintf( /* translators: %s: why Google could not check the page. */ __( 'Could not be checked: %s', 'blueworx-labs-wordpress' ), $row['error'] ) );
+			continue;
+		}
+
+		$fixes = array();
+
+		foreach ( isset( $row['fix'] ) && is_array( $row['fix'] ) ? $row['fix'] : array() as $fix ) {
+			$fixes[] = $fix['title'] . ( ! empty( $fix['saves'] ) ? sprintf( ' (about %s s)', number_format_i18n( $fix['saves'] / 1000, 1 ) ) : '' );
+		}
+
+		$flag = isset( $flagged[ $row['strategy'] . ' ' . $row['path'] ] ) ? $flagged[ $row['strategy'] . ' ' . $row['path'] ] : '';
+
+		if ( '' !== $flag || ( $fixes && (int) $row['score'] < 90 ) ) {
+			$notes[ $term ] = esc_html( trim( ( '' !== $flag ? $flag . '. ' : '' ) . ( $fixes ? __( 'Fix first: ', 'blueworx-labs-wordpress' ) . implode( '; ', $fixes ) . '.' : '' ) ) );
+		}
+	}
+
+	if ( $notes ) {
+		$html .= '<div data-testid="bw-psi-notes">' . blueworx_ds_description_list( $notes ) . '</div>';
+	}
+
 	$past = '';
 
-	foreach ( array_reverse( array_slice( $history, -8 ) ) as $round ) {
+	foreach ( array_reverse( $history ) as $round ) {
 		$past .= sprintf(
 			'<tr><td>%1$s</td><td>%2$s</td><td>%3$s</td><td class="bw-table__num">%4$d</td></tr>',
 			esc_html( blueworx_local_date( (int) $round['time'] ) ),

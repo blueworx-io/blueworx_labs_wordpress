@@ -13,6 +13,8 @@ versioning.
   - A site Google cannot reach (local, private or `.test` addresses) says so and runs nothing.
   - A Google API key (free) lifts Google's limit. Set it on the screen or as `BLUEWORX_PSI_API_KEY` in `wp-config.php`.
 - **One combined report.** Each site can send its finished round to one collecting site (address and shared key on the screen). The new switch **Collect speed checks from other sites** (off by default) turns a site into that collector: it takes reports only from a caller with the key, keeps each site's latest, and sends one email a week with the sites that need attention first, then every site slowest first, then any site silent for over 10 days. A site with no collector set emails only when one of its pages is flagged.
+  - The collector works on plain permalinks too (the site address is enough; the full route address also works), is let through Site Protection for that one address only, and keeps each site's report separately so reports arriving together never overwrite each other.
+  - A check the host stops half way is tried again, then written down as not finished. A site whose scheduled jobs run late still finishes its round. The screen shows why a check failed and what Google says to fix first, and keeps all 26 rounds. Pages on plain permalinks (/?page_id=42) and addresses with accented letters are checked as given.
 - Draft rules for building fast sites, and the steps for the first full round across all sites, in `docs/pagespeed.md` (the rules are for the Foundation repo).
 - Overlaps the existing weekly speed report and slow-page log, which stay as they are: they measure the server, these measure what a visitor's browser gets.
 

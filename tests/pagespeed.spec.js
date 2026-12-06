@@ -25,6 +25,7 @@ import {
   openSectionFor,
 } from './helpers.js';
 import { MU_DIR } from './fake-store.js';
+import { isHarness } from './test-target.js';
 
 const SETTINGS_PATH = '/wp-admin/admin.php?page=blueworx-labs-wordpress';
 const ROUTE = '/?rest_route=/blueworx/v1/speed-check';
@@ -143,7 +144,8 @@ test.describe('Google speed checks', () => {
             let done = false;
 
             for (let i = 0; i < 30 && !done; i += 1) {
-              await cron.get('/wp-cron.php?doing_wp_cron=' + Date.now());
+              // No token: WordPress makes its own, and runs whatever is due.
+              await cron.get('/wp-cron.php');
               await page.goto(SETTINGS_PATH);
               await openSectionFor(page, 'pagespeed');
               done = !(await detail.innerText()).includes('A speed check is running now');
@@ -159,6 +161,10 @@ test.describe('Google speed checks', () => {
             await expect(table.locator('tbody tr', { hasText: '/sample-page' })).toHaveCount(1);
             await expect(table).toContainText('3.2');
             await expect(detail).toContainText('2 pages need a look');
+            // Why it is flagged, and what Google says to fix first.
+            const notes = page.locator('[data-testid="bw-psi-notes"]');
+            await expect(notes).toContainText('below 70');
+            await expect(notes).toContainText('Fix first: Reduce unused JavaScript');
             await expect(page.locator('[data-testid="bw-psi-history"] tbody tr').first()).toBeVisible();
           },
         ],
@@ -198,6 +204,10 @@ test.describe('Google speed checks', () => {
   });
 
   test('the collector takes a report only with its key, and lists the site', async ({ page }) => {
+    // It replaces the collector's shared key, so it never runs against a site that is in use.
+    test.skip(!isHarness, 'Only on a disposable local WordPress: this replaces the collector key.');
+
+
     await login(page);
     await page.goto(SETTINGS_PATH);
     await openSectionFor(page, 'pagespeed_hub');
@@ -252,6 +262,7 @@ test.describe('Google speed checks', () => {
 
             const ok = await api.post(ROUTE, { data: report, headers: { Authorization: `Bearer ${HUB_KEY}` } });
             expect(ok.status()).toBe(200);
+            expect((await ok.json()).stored).toBe(true);
           },
         ],
         [
