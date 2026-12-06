@@ -4,6 +4,18 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.107.0] - 2026-12-06
+
+### Added
+- **Google speed checks for every site** (Performance, on by default). Once a week, and when an administrator presses Check speed now, the site asks Google (PageSpeed Insights) to check its home page and up to four other pages (the first three links of the main menu, or the pages chosen on the screen) on a phone and on a desktop. Each check is a separate small background job, so no page waits on Google.
+  - The scores, the main timings and the biggest things to fix are kept as a history of the last 26 rounds, shown on the same screen.
+  - A page is flagged when it scores below an agreed level (70 by default, set on the screen) or falls ten points or more since the last round.
+  - A site Google cannot reach (local, private or `.test` addresses) says so and runs nothing.
+  - A Google API key (free) lifts Google's limit. Set it on the screen or as `BLUEWORX_PSI_API_KEY` in `wp-config.php`.
+- **One combined report.** Each site can send its finished round to one collecting site (address and shared key on the screen). The new switch **Collect speed checks from other sites** (off by default) turns a site into that collector: it takes reports only from a caller with the key, keeps each site's latest, and sends one email a week with the sites that need attention first, then every site slowest first, then any site silent for over 10 days. A site with no collector set emails only when one of its pages is flagged.
+- Draft rules for building fast sites, and the steps for the first full round across all sites, in `docs/pagespeed.md` (the rules are for the Foundation repo).
+- Overlaps the existing weekly speed report and slow-page log, which stay as they are: they measure the server, these measure what a visitor's browser gets.
+
 ## [1.106.0] - 2026-12-04
 
 ### Added

@@ -1,0 +1,476 @@
+<?php
+/**
+ * The Google speed checks and the collector that gathers them.
+ *
+ * Run with: php tests/php/pagespeed-test.php
+ *
+ * @package BlueWorxLabs
+ */
+
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals
+// phpcs:disable Squiz.Commenting.FunctionComment.Missing -- Test stubs mirror core signatures.
+// phpcs:disable Generic.CodeAnalysis.UnusedFunctionParameter
+// phpcs:disable Generic.Files.OneObjectStructurePerFile
+
+require __DIR__ . '/stubs.php';
+
+define( 'PHP_QUERY_RFC3986_TEST', 1 );
+
+$GLOBALS['switches'] = array();
+function blueworx_feature_enabled( $key ) {
+	return isset( $GLOBALS['switches'][ $key ] ) ? $GLOBALS['switches'][ $key ] : ( 'pagespeed_hub' !== $key );
+}
+function add_filter( $hook, $callback, $priority = 10, $args = 1 ) {}
+function add_action( $hook, $callback, $priority = 10, $args = 1 ) {}
+function sanitize_key( $key ) {
+	return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+}
+function sanitize_email( $email ) {
+	return is_email( $email ) ? $email : '';
+}
+function sanitize_textarea_field( $value ) {
+	return trim( strip_tags( (string) $value ) );
+}
+function wp_unslash( $value ) {
+	return $value;
+}
+function wp_parse_url( $url, $component = -1 ) {
+	return parse_url( $url, $component );
+}
+function esc_url_raw( $url, $protocols = null ) {
+	$scheme = strtolower( (string) parse_url( $url, PHP_URL_SCHEME ) );
+
+	return ( null === $protocols || in_array( $scheme, $protocols, true ) ) && filter_var( $url, FILTER_VALIDATE_URL ) ? $url : '';
+}
+function home_url( $path = '' ) {
+	return 'https://www.example-site.com' . ( isset( $GLOBALS['home_base'] ) ? $GLOBALS['home_base'] : '' ) . $path;
+}
+function get_bloginfo( $what ) {
+	return 'Example &amp; Co';
+}
+function wp_specialchars_decode( $text, $quotes = 0 ) {
+	return htmlspecialchars_decode( $text );
+}
+function blueworx_speed_report_recipient() {
+	return 'info@blueworx.com';
+}
+function blueworx_local_date( $timestamp, $format = '' ) {
+	return gmdate( 'j M Y', $timestamp );
+}
+
+$GLOBALS['scheduled'] = array();
+function wp_schedule_single_event( $time, $hook ) {
+	$GLOBALS['scheduled'][] = $hook;
+	return true;
+}
+function wp_clear_scheduled_hook( $hook ) {}
+function delete_option( $key ) {
+	unset( $GLOBALS['options'][ $key ] );
+	return true;
+}
+
+$GLOBALS['mail'] = array();
+function wp_mail( $to, $subject, $message ) {
+	$GLOBALS['mail'][] = array( $to, $subject, $message );
+	return true;
+}
+
+$GLOBALS['posts'] = array();
+function wp_remote_post( $url, $args = array() ) {
+	$GLOBALS['posts'][] = array( $url, $args );
+
+	return isset( $GLOBALS['post_result'] ) ? $GLOBALS['post_result'] : array( 'code' => 200 );
+}
+
+class WP_REST_Response {
+	public $data;
+	public $status;
+	public function __construct( $data = null, $status = 200 ) {
+		$this->data   = $data;
+		$this->status = $status;
+	}
+}
+class WP_REST_Request {
+	public $headers = array();
+	public $body    = '';
+	public function get_header( $name ) {
+		return isset( $this->headers[ strtolower( $name ) ] ) ? $this->headers[ strtolower( $name ) ] : null;
+	}
+	public function get_body() {
+		return $this->body;
+	}
+	public function get_json_params() {
+		return json_decode( $this->body, true );
+	}
+}
+function register_rest_route() {}
+
+require __DIR__ . '/../../includes/pagespeed.php';
+require __DIR__ . '/../../includes/pagespeed-hub.php';
+
+/**
+ * The address a check is asked at, as the code builds it.
+ */
+function psi_url( $page, $strategy, $key = '' ) {
+	return BLUEWORX_PSI_API . '?' . http_build_query( array_filter( array(
+		'url'      => $page,
+		'strategy' => $strategy,
+		'key'      => $key,
+	) ), '', '&', PHP_QUERY_RFC3986 ) . '&category=performance&category=accessibility&category=best-practices&category=seo';
+}
+
+/**
+ * A Google answer with the performance score and a few audits.
+ */
+function psi_answer( $score, $extra = array() ) {
+	return array_merge(
+		array(
+			'lighthouseResult' => array(
+				'categories' => array(
+					'performance'    => array(
+						'score'     => $score / 100,
+						'auditRefs' => array(
+							array( 'id' => 'unused-javascript', 'group' => 'load-opportunities' ),
+							array( 'id' => 'render-blocking-resources', 'group' => 'load-opportunities' ),
+							array( 'id' => 'uses-long-cache-ttl', 'group' => 'diagnostics' ),
+							array( 'id' => 'first-contentful-paint', 'group' => 'metrics' ),
+						),
+					),
+					'accessibility'  => array( 'score' => 0.91 ),
+					'best-practices' => array( 'score' => 1 ),
+					'seo'            => array( 'score' => 0.8 ),
+				),
+				'audits'     => array(
+					'first-contentful-paint'   => array( 'numericValue' => 1234.4, 'score' => 0.5 ),
+					'largest-contentful-paint' => array( 'numericValue' => 3456.7 ),
+					'total-blocking-time'      => array( 'numericValue' => 210 ),
+					'speed-index'              => array( 'numericValue' => 2900 ),
+					'cumulative-layout-shift'  => array( 'numericValue' => 0.12345 ),
+					'unused-javascript'        => array( 'title' => 'Reduce unused JavaScript [Learn more](https://web.dev/x).', 'score' => 0.2, 'displayValue' => 'Potential savings of 120 KiB', 'details' => array( 'overallSavingsMs' => 300 ) ),
+					'render-blocking-resources' => array( 'title' => 'Eliminate render-blocking resources', 'score' => 0.1, 'details' => array( 'overallSavingsMs' => 900 ) ),
+					'uses-long-cache-ttl'      => array( 'title' => 'Serve static assets with an efficient cache policy', 'score' => 1 ),
+				),
+			),
+		),
+		$extra
+	);
+}
+
+// --- Reading Google's answer -------------------------------------------------
+
+$parsed = blueworx_psi_parse( psi_answer( 85 ) );
+check( 'the performance score is out of 100', $parsed['score'], 85 );
+check( 'the other scores are kept', array( $parsed['access'], $parsed['practice'], $parsed['seo'] ), array( 91, 100, 80 ) );
+check( 'timings are whole milliseconds', array( $parsed['fcp'], $parsed['lcp'], $parsed['tbt'], $parsed['si'] ), array( 1234, 3457, 210, 2900 ) );
+check( 'layout shift is rounded', $parsed['cls'], 0.123 );
+check( 'only failing checks are listed to fix, biggest saving first', array_column( $parsed['fix'], 'id' ), array( 'render-blocking-resources', 'unused-javascript' ) );
+check( 'a link in a title keeps its words only', $parsed['fix'][1]['title'], 'Reduce unused JavaScript Learn more.' );
+check( 'a page Google could not score is an error', isset( blueworx_psi_parse( array( 'lighthouseResult' => array( 'categories' => array( 'performance' => array( 'score' => null ) ) ) ) )['error'] ), true );
+check( 'a run that failed is an error', blueworx_psi_parse( array( 'lighthouseResult' => array( 'runtimeError' => array( 'message' => 'The page timed out' ) ) ) )['error'], 'The page timed out' );
+check( 'an empty answer is an error', isset( blueworx_psi_parse( null )['error'] ), true );
+
+// --- Which site, which pages -------------------------------------------------
+
+check( 'a public address can be checked', blueworx_psi_site_is_public(), true );
+$GLOBALS['filters']['blueworx_psi_site_is_public'] = function ( $ok ) {
+	return $ok;
+};
+check( 'an address without a dot cannot', blueworx_psi_site_is_public(), true );
+unset( $GLOBALS['filters']['blueworx_psi_site_is_public'] );
+
+check( 'a path is kept', blueworx_psi_clean_path( '/contact' ), '/contact' );
+check( 'a path gains its slash', blueworx_psi_clean_path( 'contact/' ), '/contact/' );
+check( 'an address on this site becomes its path', blueworx_psi_clean_path( 'https://www.example-site.com/shop/?a=1#x' ), '/shop/' );
+check( 'an address on another site is refused', blueworx_psi_clean_path( 'https://evil.example/shop' ), '' );
+check( 'odd characters are refused', blueworx_psi_clean_path( '/a b<script>' ), '' );
+check( 'going up a folder is refused', blueworx_psi_clean_path( '/a/../b' ), '' );
+
+check( 'with nothing chosen the home page is checked', blueworx_psi_paths(), array( '/' ) );
+update_option( 'blueworx_psi_pages', "/contact\n/about\nhttps://other.example/x\n/contact\n" );
+check( 'chosen pages follow the home page, once each, and only this site\'s', blueworx_psi_paths(), array( '/', '/contact', '/about' ) );
+$GLOBALS['filters']['blueworx_psi_max_pages'] = function () {
+	return 2;
+};
+check( 'the number of pages can be capped', blueworx_psi_paths(), array( '/', '/contact' ) );
+unset( $GLOBALS['filters']['blueworx_psi_max_pages'] );
+
+update_option( 'blueworx_psi_pages', "/contact\n/about" );
+$jobs = blueworx_psi_jobs();
+check( 'every page is checked on a phone and a desktop', count( $jobs ), 6 );
+check( 'a job names its address and device', array( $jobs[2]['url'], $jobs[2]['strategy'] ), array( 'https://www.example-site.com/contact', 'mobile' ) );
+check( 'the home page address keeps its slash', $jobs[0]['url'], 'https://www.example-site.com/' );
+
+// --- Flags -------------------------------------------------------------------
+
+$now  = array(
+	array( 'path' => '/', 'strategy' => 'mobile', 'score' => 65 ),
+	array( 'path' => '/', 'strategy' => 'desktop', 'score' => 95 ),
+	array( 'path' => '/a', 'strategy' => 'mobile', 'score' => 78 ),
+	array( 'path' => '/b', 'strategy' => 'mobile', 'score' => 90 ),
+	array( 'path' => '/c', 'strategy' => 'mobile', 'error' => 'Google could not be reached.' ),
+);
+$then = array(
+	array( 'path' => '/', 'strategy' => 'mobile', 'score' => 70 ),
+	array( 'path' => '/a', 'strategy' => 'mobile', 'score' => 90 ),
+	array( 'path' => '/b', 'strategy' => 'mobile', 'score' => 95 ),
+);
+$flags = blueworx_psi_flags( $now, $then, 70 );
+check( 'below the level is flagged, a big fall is flagged, a small one is not, an error is skipped', array_map( function ( $f ) {
+	return $f['path'] . ':' . $f['reason'];
+}, $flags ), array( '/:below', '/a:drop' ) );
+check( 'a fall says what it was before', $flags[1]['previous'], 90 );
+check( 'the first round flags only what is below the level', count( blueworx_psi_flags( $now, array(), 70 ) ), 1 );
+$GLOBALS['filters']['blueworx_psi_drop_points'] = function () {
+	return 3;
+};
+check( 'the size of a fall that counts can change', count( blueworx_psi_flags( $now, $then, 70 ) ), 3 );
+unset( $GLOBALS['filters']['blueworx_psi_drop_points'] );
+check( 'the agreed level is 70 until set', blueworx_psi_threshold(), 70 );
+update_option( 'blueworx_psi_threshold', 500 );
+check( 'and never above 100', blueworx_psi_threshold(), 100 );
+update_option( 'blueworx_psi_threshold', 70 );
+
+// --- A round -----------------------------------------------------------------
+
+$GLOBALS['switches']['pagespeed'] = false;
+check( 'with the switch off nothing starts', blueworx_psi_start(), 'off' );
+$GLOBALS['switches']['pagespeed'] = true;
+$GLOBALS['filters']['blueworx_psi_site_is_public'] = function () {
+	return false;
+};
+check( 'a site Google cannot reach is not checked', blueworx_psi_start(), 'private' );
+unset( $GLOBALS['filters']['blueworx_psi_site_is_public'] );
+
+check( 'a round starts', blueworx_psi_start( true ), 'started' );
+check( 'it asks for the first check at once', end( $GLOBALS['scheduled'] ), BLUEWORX_PSI_STEP_HOOK );
+check( 'it has every check queued', count( blueworx_psi_run()['queue'] ), 6 );
+check( 'a second cannot start over it', blueworx_psi_start(), 'running' );
+
+$home = 'https://www.example-site.com';
+$GLOBALS['http'][ psi_url( $home . '/', 'mobile' ) ]                      = psi_answer( 60 );
+$GLOBALS['http'][ psi_url( $home . '/', 'desktop' ) ]                     = psi_answer( 92 );
+$GLOBALS['http'][ psi_url( $home . '/contact', 'mobile' ) ]         = psi_answer( 88 );
+$GLOBALS['http'][ psi_url( $home . '/contact', 'desktop' ) ]        = psi_answer( 99 );
+$GLOBALS['http'][ psi_url( $home . '/about', 'mobile' ) ]           = array( 'error' => array( 'message' => 'Quota exceeded for [x](http://y)' ) );
+$GLOBALS['http_codes'][ psi_url( $home . '/about', 'mobile' ) ]     = 429;
+$GLOBALS['http'][ psi_url( $home . '/about', 'desktop' ) ]          = psi_answer( 80 );
+
+$steps = 0;
+while ( null !== blueworx_psi_run() && $steps < 20 ) {
+	blueworx_psi_step();
+	++$steps;
+}
+
+$history = blueworx_psi_history();
+check( 'the finished round is kept', count( $history ), 1 );
+check( 'one transient failure is tried once more, so 7 calls were made', $steps, 7 );
+check( 'every check has a result', count( $history[0]['results'] ), 6 );
+check( 'a check Google refused is an error, not a score', isset( blueworx_psi_find( $history[0]['results'], '/about', 'mobile' )['error'] ), true );
+check( 'and says why without a link', blueworx_psi_find( $history[0]['results'], '/about', 'mobile' )['error'], 'Google answered 429: Too many checks were asked for. Add a Google API key to lift the limit.' );
+check( 'the home page phone score is below the level, so flagged', array_column( $history[0]['flags'], 'path' ), array( '/' ) );
+check( 'no hub, so a flagged page is emailed', count( $GLOBALS['mail'] ), 1 );
+check( 'the alert names the page and the level', false !== strpos( $GLOBALS['mail'][0][2], '/ on mobile: 60, below 70' ), true );
+check( 'the alert names the site, decoded', $GLOBALS['mail'][0][1], 'Speed alert: Example & Co' );
+check( 'the round is cleared', get_option( 'blueworx_psi_run', null ), null );
+
+// A round with nothing flagged is silent when there is no hub.
+$GLOBALS['mail'] = array();
+update_option( 'blueworx_psi_pages', '' );
+blueworx_psi_start();
+$GLOBALS['http'][ psi_url( $home . '/', 'mobile' ) ] = psi_answer( 75 );
+while ( null !== blueworx_psi_run() ) {
+	blueworx_psi_step();
+}
+check( 'two rounds are kept', count( blueworx_psi_history() ), 2 );
+check( 'a healthy site with no hub sends nothing', $GLOBALS['mail'], array() );
+
+// A fall since the last round is flagged.
+$GLOBALS['http'][ psi_url( $home . '/', 'mobile' ) ]  = psi_answer( 75 );
+$GLOBALS['http'][ psi_url( $home . '/', 'desktop' ) ] = psi_answer( 78 );
+blueworx_psi_start();
+while ( null !== blueworx_psi_run() ) {
+	blueworx_psi_step();
+}
+$last = blueworx_psi_history();
+$last = $last[ count( $last ) - 1 ];
+check( 'a desktop fall of 14 points is flagged though still above the level', array( $last['flags'][0]['strategy'], $last['flags'][0]['reason'], $last['flags'][0]['previous'] ), array( 'desktop', 'drop', 92 ) );
+
+// The history is capped.
+update_option( 'blueworx_psi_history', array_fill( 0, 40, $last ) );
+blueworx_psi_start();
+while ( null !== blueworx_psi_run() ) {
+	blueworx_psi_step();
+}
+check( 'the history keeps 26 rounds', count( blueworx_psi_history() ), 26 );
+
+// A round left half-done for hours does not block the next.
+update_option( 'blueworx_psi_run', array( 'started' => 1, 'updated' => time() - 3 * HOUR_IN_SECONDS, 'queue' => array( array() ), 'results' => array() ) );
+check( 'a dead round does not block a new one', blueworx_psi_start(), 'started' );
+
+// Switching off in the middle of a round stops it.
+$GLOBALS['switches']['pagespeed'] = false;
+blueworx_psi_step();
+check( 'switching off ends the round', blueworx_psi_run(), null );
+$GLOBALS['switches']['pagespeed'] = true;
+
+// --- Sending to the collector ------------------------------------------------
+
+check( 'an http collector address is refused', blueworx_psi_clean_hub_url( 'http://hub.example.com' ), '' );
+check( 'an https one is kept without its slash', blueworx_psi_clean_hub_url( ' https://hub.example.com/ ' ), 'https://hub.example.com' );
+check( 'nothing is sent without both address and key', blueworx_psi_hub_configured(), false );
+update_option( 'blueworx_psi_hub_url', 'https://hub.example.com' );
+update_option( 'blueworx_psi_hub_site_key', 'abcdefghijklmnopqrstuvwxyz012345' );
+check( 'with both it is configured', blueworx_psi_hub_configured(), true );
+
+$GLOBALS['mail'] = array();
+update_option( 'blueworx_psi_history', array() );
+$GLOBALS['http'][ psi_url( $home . '/', 'mobile' ) ] = psi_answer( 50 );
+blueworx_psi_start();
+while ( null !== blueworx_psi_run() ) {
+	blueworx_psi_step();
+}
+check( 'the round is sent to the collector', $GLOBALS['posts'][0][0], 'https://hub.example.com/wp-json/blueworx/v1/speed-check' );
+check( 'with the shared key', $GLOBALS['posts'][0][1]['headers']['Authorization'], 'Bearer abcdefghijklmnopqrstuvwxyz012345' );
+check( 'and not followed anywhere else', $GLOBALS['posts'][0][1]['redirection'], 0 );
+$sent = json_decode( $GLOBALS['posts'][0][1]['body'], true );
+check( 'it says which site and how it did', array( $sent['site'], $sent['name'], count( $sent['flags'] ) ), array( 'https://www.example-site.com/', 'Example & Co', 1 ) );
+check( 'once accepted, no email goes out', $GLOBALS['mail'], array() );
+check( 'it is remembered as sent', get_option( 'blueworx_psi_sent' )['ok'], true );
+
+$GLOBALS['post_result'] = array( 'code' => 403 );
+update_option( 'blueworx_psi_history', array() );
+blueworx_psi_start();
+while ( null !== blueworx_psi_run() ) {
+	blueworx_psi_step();
+}
+check( 'a collector that refuses it leaves a flagged page emailed', count( $GLOBALS['mail'] ), 1 );
+check( 'and is remembered as not sent', get_option( 'blueworx_psi_sent' )['ok'], false );
+unset( $GLOBALS['post_result'] );
+
+// --- The collector -----------------------------------------------------------
+
+function request_with( $key, $body = '' ) {
+	$request = new WP_REST_Request();
+
+	if ( null !== $key ) {
+		$request->headers['authorization'] = $key;
+	}
+
+	$request->body = $body;
+
+	return $request;
+}
+
+$GLOBALS['switches']['pagespeed_hub'] = false;
+$denied = blueworx_psi_hub_permission( request_with( 'Bearer anything' ) );
+check( 'a site that is not the collector refuses', array( is_wp_error( $denied ), $denied->get_error_code() ), array( true, 'blueworx_psi_off' ) );
+
+$GLOBALS['switches']['pagespeed_hub'] = true;
+check( 'with no key set nothing is let in', is_wp_error( blueworx_psi_hub_permission( request_with( 'Bearer ' ) ) ), true );
+check( 'not even an empty key', is_wp_error( blueworx_psi_hub_permission( request_with( null ) ) ), true );
+update_option( 'blueworx_psi_hub_key_hash', hash( 'sha256', 'a-collector-key-0123456789abcdef' ) );
+check( 'the wrong key is refused', is_wp_error( blueworx_psi_hub_permission( request_with( 'Bearer nope' ) ) ), true );
+check( 'a key without the word Bearer is refused', is_wp_error( blueworx_psi_hub_permission( request_with( 'a-collector-key-0123456789abcdef' ) ) ), true );
+check( 'the right key is let in', blueworx_psi_hub_permission( request_with( 'Bearer a-collector-key-0123456789abcdef' ) ), true );
+
+$good = array(
+	'site'    => 'https://client-one.example.com/',
+	'name'    => '<b>Client One</b>',
+	'plugin'  => '1.107.0',
+	'level'   => 70,
+	'results' => array(
+		array( 'path' => '/', 'strategy' => 'mobile', 'score' => 55, 'lcp' => 4100, 'fix' => array( 'big' => 'data' ) ),
+		array( 'path' => '/', 'strategy' => 'desktop', 'score' => 120 ),
+		array( 'path' => '/x y', 'strategy' => 'tablet', 'score' => 80 ),
+		array( 'path' => '/c', 'strategy' => 'mobile', 'error' => 'Google could not be reached.' ),
+		'junk',
+	),
+	'flags'   => array( array( 'path' => '/', 'strategy' => 'mobile', 'score' => 55, 'reason' => 'below' ), 'junk' ),
+);
+$reply = blueworx_psi_hub_receive( request_with( 'Bearer x', wp_json_encode( $good ) ) );
+check( 'a report is taken', $reply instanceof WP_REST_Response, true );
+$stored = get_option( 'blueworx_psi_hub_sites' );
+check( 'it is kept under the site', array_keys( $stored ), array( 'client-one.example.com/' ) );
+check( 'markup in the name is removed', $stored['client-one.example.com/']['name'], 'Client One' );
+check( 'a score is held to 0-100', $stored['client-one.example.com/']['results'][1]['score'], 100 );
+check( 'an odd device becomes mobile, an odd path is stripped', array( $stored['client-one.example.com/']['results'][2]['strategy'], $stored['client-one.example.com/']['results'][2]['path'] ), array( 'mobile', '/xy' ) );
+check( 'extra fields are dropped', isset( $stored['client-one.example.com/']['results'][0]['fix'] ), false );
+check( 'rubbish rows are dropped', count( $stored['client-one.example.com/']['results'] ), 4 );
+check( 'the home page scores are kept as a trend', $stored['client-one.example.com/']['trend'][0]['mobile'], 55 );
+
+blueworx_psi_hub_receive( request_with( 'Bearer x', wp_json_encode( $good ) ) );
+check( 'a second report from the same site replaces the first and adds to the trend', array( count( get_option( 'blueworx_psi_hub_sites' ) ), count( get_option( 'blueworx_psi_hub_sites' )['client-one.example.com/']['trend'] ) ), array( 1, 2 ) );
+check( 'a report with no site is refused', is_wp_error( blueworx_psi_hub_receive( request_with( 'Bearer x', '{"results":[]}' ) ) ), true );
+check( 'a body that is not a report is refused', is_wp_error( blueworx_psi_hub_receive( request_with( 'Bearer x', 'nope' ) ) ), true );
+$big = blueworx_psi_hub_receive( request_with( 'Bearer x', str_repeat( 'a', BLUEWORX_PSI_HUB_MAX_BYTES + 1 ) ) );
+check( 'an oversize body is refused', $big->get_error_code(), 'blueworx_psi_big' );
+
+// --- The combined email ------------------------------------------------------
+
+$sites = array(
+	'a' => array( 'site' => 'https://a.example.com/', 'name' => 'Good Site', 'time' => 1000000, 'level' => 70, 'flags' => array(), 'results' => array(
+		array( 'path' => '/', 'strategy' => 'mobile', 'score' => 91 ),
+		array( 'path' => '/', 'strategy' => 'desktop', 'score' => 99 ),
+	) ),
+	'b' => array( 'site' => 'https://b.example.com/', 'name' => 'Slow Site', 'time' => 1000000, 'level' => 70, 'flags' => array( array( 'path' => '/', 'strategy' => 'mobile', 'score' => 40, 'reason' => 'below', 'previous' => null ) ), 'results' => array(
+		array( 'path' => '/', 'strategy' => 'mobile', 'score' => 40 ),
+		array( 'path' => '/', 'strategy' => 'desktop', 'score' => 80 ),
+		array( 'path' => '/x', 'strategy' => 'mobile', 'error' => 'Google could not be reached.' ),
+	) ),
+	'c' => array( 'site' => 'https://c.example.com/', 'name' => 'Middle Site', 'time' => 1000000, 'level' => 70, 'flags' => array( array( 'path' => '/p', 'strategy' => 'desktop', 'score' => 72, 'reason' => 'drop', 'previous' => 90 ) ), 'results' => array(
+		array( 'path' => '/', 'strategy' => 'mobile', 'score' => 75 ),
+		array( 'path' => '/p', 'strategy' => 'desktop', 'score' => 72 ),
+	) ),
+	'd' => array( 'site' => 'https://d.example.com/', 'name' => 'Gone Quiet', 'time' => 1000000 - 11 * DAY_IN_SECONDS, 'level' => 70, 'flags' => array(), 'results' => array( array( 'path' => '/', 'strategy' => 'mobile', 'score' => 10 ) ) ),
+);
+$text  = blueworx_psi_digest_text( $sites, 1000000 + 100 );
+$lines = explode( "\n", $text );
+check( 'the title counts the sites and the ones needing attention', $lines[0], 'Weekly Google speed checks: 3 sites, 2 need attention' );
+check( 'sites needing attention come first, worst first', array_search( 'Slow Site (https://b.example.com/)', $lines ) < array_search( 'Middle Site (https://c.example.com/)', $lines ), true );
+check( 'a fall is worded as a fall', false !== strpos( $text, '/p on desktop: 72, down from 90' ), true );
+check( 'every site is listed, slowest first', strpos( $text, 'Slow Site: 40 / 80' ) < strpos( $text, 'Middle Site: 75 / n/a' ) && strpos( $text, 'Middle Site: 75 / n/a' ) < strpos( $text, 'Good Site: 91 / 99' ), true );
+check( 'a site with failed checks says so', false !== strpos( $text, 'Slow Site: 40 / 80, lowest 40 (1 checks could not be made)' ), true );
+check( 'a quiet site is listed apart, not among the scores', array( false !== strpos( $text, 'NOT REPORTING FOR OVER 10 DAYS' ), false !== strpos( $text, 'Gone Quiet: ' ) ), array( true, false ) );
+
+update_option( 'blueworx_psi_hub_sites', $sites );
+$GLOBALS['mail'] = array();
+check( 'the combined email is sent', blueworx_psi_digest_send(), true );
+check( 'to the speed report address, as one mail', array( count( $GLOBALS['mail'] ), $GLOBALS['mail'][0][0], $GLOBALS['mail'][0][1] ), array( 1, 'info@blueworx.com', 'Weekly Google speed checks' ) );
+
+// The collector keeps its own result without sending it anywhere.
+$GLOBALS['posts'] = array();
+update_option( 'blueworx_psi_hub_sites', array() );
+blueworx_psi_deliver(
+	array(
+		'time'    => 5,
+		'level'   => 70,
+		'results' => array( array( 'path' => '/', 'strategy' => 'mobile', 'score' => 90 ) ),
+		'flags'   => array(),
+	)
+);
+check( 'the collector stores its own round and posts nothing', array( array_keys( get_option( 'blueworx_psi_hub_sites' ) ), $GLOBALS['posts'] ), array( array( 'www.example-site.com/' ), array() ) );
+
+// --- Saving the settings -----------------------------------------------------
+
+$_POST = array(
+	'blueworx_psi_threshold'    => '250',
+	'blueworx_psi_pages'        => "/contact\n/contact\nhttps://other.example/x\n/a\n/b\n/c\n/d\n/e",
+	'blueworx_psi_api_key'      => ' AIza-Key_123<script> ',
+	'blueworx_psi_hub_url'      => 'http://insecure.example.com',
+	'blueworx_psi_hub_site_key' => '',
+	'blueworx_psi_hub_key'      => 'short',
+);
+update_option( 'blueworx_psi_hub_key_hash', 'unchanged' );
+update_option( 'blueworx_psi_hub_site_key', 'keepme' );
+blueworx_save_pagespeed_settings();
+check( 'the level is held to 100', get_option( 'blueworx_psi_threshold' ), 100 );
+check( 'pages are cleaned, de-duplicated and cut to four', get_option( 'blueworx_psi_pages' ), "/contact\n/a\n/b\n/c" );
+check( 'a key keeps only its own characters', get_option( 'blueworx_psi_api_key' ), 'AIza-Key_123' );
+check( 'an insecure collector address is not saved', get_option( 'blueworx_psi_hub_url' ), '' );
+check( 'an empty key box keeps the saved key', get_option( 'blueworx_psi_hub_site_key' ), 'keepme' );
+check( 'a collector key that is too short is refused', get_option( 'blueworx_psi_hub_key_hash' ), 'unchanged' );
+$_POST = array( 'blueworx_psi_hub_key' => 'a-collector-key-0123456789abcdef' );
+blueworx_save_pagespeed_settings();
+check( 'a good collector key is kept only as a hash', get_option( 'blueworx_psi_hub_key_hash' ), hash( 'sha256', 'a-collector-key-0123456789abcdef' ) );
+
+finish();
