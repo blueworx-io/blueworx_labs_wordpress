@@ -159,6 +159,22 @@ check(
 	''
 );
 
+check( 'a plain path is accepted', blueworx_mcp_changelog_plain_path( '/work-items/wi_1' ), true );
+check( 'a path with a query string is not', blueworx_mcp_changelog_plain_path( '/work-items?x=1' ), false );
+check( 'a path that climbs is not', blueworx_mcp_changelog_plain_path( '/work-items/../x' ), false );
+check( 'a path that spells the namespace again is not', blueworx_mcp_changelog_plain_path( '/blueworx-forge/v1/people' ), false );
+check(
+	'and is not written down, so nothing pasted into it is kept',
+	blueworx_mcp_changelog_target_from_args(
+		'forge_request',
+		array(
+			'method' => 'GET',
+			'path'   => '/blueworx-forge/v1/sk-secret',
+		)
+	),
+	'Forge GET (path refused)'
+);
+
 check( 'short text is left alone', blueworx_mcp_changelog_cut( 'abc', 10 ), 'abc' );
 check( 'long text is cut to the size', strlen( blueworx_mcp_changelog_cut( str_repeat( 'a', 50 ), 10 ) ), 10 );
 $cut = blueworx_mcp_changelog_cut( str_repeat( 'é', 10 ), 5 );

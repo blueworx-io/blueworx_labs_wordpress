@@ -227,8 +227,11 @@ function blueworx_mcp_changelog_cut( $text, $bytes ) {
 	$cut = substr( $text, 0, $bytes );
 
 	// A character is at most four bytes, so at most three are cut through.
-	for ( $i = 0; $i < 4 && '' !== $cut && 1 !== preg_match( '//u', $cut ); $i++ ) {
+	$tries = 4;
+
+	while ( $tries > 0 && '' !== $cut && 1 !== preg_match( '//u', $cut ) ) {
 		$cut = substr( $cut, 0, -1 );
+		--$tries;
 	}
 
 	return $cut;
@@ -274,9 +277,12 @@ function blueworx_mcp_changelog_encode( $data ) {
  * @param string     $name   Tool name.
  * @param array      $args   Tool arguments.
  * @param array|null $result The tool's answer, once it has one.
+ * @param bool       $after  Whether this is the "after" read, for a call that failed and so has no answer.
  * @return array|null Snapshot.
  */
-function blueworx_mcp_changelog_snapshot( $name, $args, $result = null ) {
+function blueworx_mcp_changelog_snapshot( $name, $args, $result = null, $after = false ) {
+	$after = $after || null !== $result;
+
 	try {
 		switch ( $name ) {
 			case 'create_content':
@@ -295,11 +301,22 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null ) {
 
 			case 'create_task':
 			case 'update_task':
-				$id = null !== $result ? (string) ( $result['id'] ?? '' ) : (string) ( $args['id'] ?? '' );
+				// Forge trims the ID it is given, so the same is done here.
+				$id = trim( null !== $result ? (string) ( $result['id'] ?? '' ) : (string) ( $args['id'] ?? '' ) );
+				$id = 1 === preg_match( '/^[A-Za-z0-9_-]+$/', $id ) ? $id : '';
 
 				// The task as Forge stores it, every field, the same view
 				// before and after.
-				return blueworx_mcp_changelog_forge_record( '' === $id ? '' : '/work-items/' . $id );
+				$task = blueworx_mcp_changelog_forge_record( '' === $id ? '' : '/work-items/' . $id );
+
+				// A comment or a gate answer is saved apart from the task's own
+				// fields, so what was asked for is written down beside it.
+				if ( $after && 'update_task' === $name ) {
+					$task             = (array) $task;
+					$task['_request'] = array_diff_key( $args, array( 'id' => true ) );
+				}
+
+				return $task;
 
 			case 'forge_request':
 				$record = blueworx_mcp_changelog_forge_record_path( $args );
@@ -307,7 +324,20 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null ) {
 				if ( '' !== $record ) {
 					// The record the write is about, read again the same way
 					// on both sides, so an unchanged field never looks removed.
-					return blueworx_mcp_changelog_forge_record( $record );
+					$data = blueworx_mcp_changelog_forge_record( $record );
+
+					// What was sent (a comment, an answer) may not show in the
+					// record itself, so it is written down beside it.
+					if ( $after && 'GET' !== strtoupper( trim( (string) ( $args['method'] ?? '' ) ) ) ) {
+						$data             = (array) $data;
+						$data['_request'] = array(
+							'method' => strtoupper( trim( (string) ( $args['method'] ?? '' ) ) ),
+							'path'   => (string) ( $args['path'] ?? '' ),
+							'body'   => $args['body'] ?? null,
+						);
+					}
+
+					return $data;
 				}
 
 				// A route that does not name a record (a new one is made): the
@@ -333,6 +363,25 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null ) {
 }
 
 /**
+ * Whether a path is one forge_request would take, by the same rules.
+ *
+ * Starts with "/", holds only the characters Forge's routes use, does not climb
+ * with "..", and does not spell the namespace out again.
+ *
+ * @param string $path Path.
+ * @return bool
+ */
+function blueworx_mcp_changelog_plain_path( $path ) {
+	$namespace = defined( 'BLUEWORX_MCP_FORGE_NAMESPACE' ) ? BLUEWORX_MCP_FORGE_NAMESPACE : 'blueworx-forge/v1';
+
+	return '' !== $path
+		&& '/' === $path[0]
+		&& 1 === preg_match( '#^[A-Za-z0-9_./-]+$#', $path )
+		&& 1 !== preg_match( '#(^|/)..?(/|$)#', $path )
+		&& 0 !== strpos( $path, '/' . strtok( $namespace, '/' ) . '/' );
+}
+
+/**
  * Finds the record a Forge write is about, from the path it was given.
  *
  * A path under a work item is about that work item, however deep it goes (a
@@ -347,7 +396,7 @@ function blueworx_mcp_changelog_forge_record_path( $args ) {
 	$method = strtoupper( trim( (string) ( $args['method'] ?? '' ) ) );
 	$path   = trim( (string) ( $args['path'] ?? '' ) );
 
-	if ( 1 !== preg_match( '#^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$#', $path ) || blueworx_mcp_forge_route_blocked( $path ) ) {
+	if ( 1 !== preg_match( '#^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$#', $path ) || ! blueworx_mcp_changelog_plain_path( $path ) || blueworx_mcp_forge_route_blocked( $path ) ) {
 		return '';
 	}
 
@@ -393,7 +442,7 @@ function blueworx_mcp_changelog_target_from_args( $name, $args ) {
 
 		// A path Forge would refuse may carry anything, such as a key in a
 		// query string, so only a plain one is written down.
-		if ( 1 !== preg_match( '#^/[A-Za-z0-9_./-]+$#', $path ) ) {
+		if ( ! blueworx_mcp_changelog_plain_path( $path ) ) {
 			$path = '(path refused)';
 		}
 
