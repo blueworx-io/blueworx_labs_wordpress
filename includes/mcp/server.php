@@ -65,7 +65,10 @@ function blueworx_mcp_handle_mcp_request( $method ) {
 		);
 	}
 
-	list( , $grant ) = $verified;
+	list( $grant_id, $grant ) = $verified;
+
+	// A grant is one session: the changelog records which one made each change.
+	$grant['grant_id'] = (string) $grant_id;
 
 	// From here on, every check WordPress makes is made against this person.
 	// Cookies on the request are deliberately ignored: only the token counts.
@@ -542,9 +545,29 @@ function blueworx_mcp_tool_handlers() {
  * @return array tools/call result.
  */
 function blueworx_mcp_call_tool( $name, $args, $grant ) {
-	$result = call_user_func( blueworx_mcp_tool_handlers()[ $name ], $args );
+	$tracked = blueworx_mcp_changelog_tracks( $name, $args );
+	$before  = $tracked ? blueworx_mcp_changelog_snapshot( $name, $args ) : null;
+	$result  = call_user_func( blueworx_mcp_tool_handlers()[ $name ], $args );
 
 	if ( is_wp_error( $result ) ) {
+		if ( $tracked ) {
+			blueworx_mcp_changelog_record(
+				array(
+					'grant'   => $grant,
+					'tool'    => $name,
+					'args'    => $args,
+					'outcome' => 'failed',
+					'message' => $result->get_error_message(),
+					'action'  => blueworx_mcp_changelog_tools()[ $name ][1],
+					'target'  => blueworx_mcp_changelog_target_from_args( $name, $args ),
+					'before'  => $before,
+					// A task update can save some fields and then be refused on
+					// the next, so what it holds now is written down too.
+					'after'   => 'update_task' === $name ? blueworx_mcp_changelog_snapshot( $name, $args, null, true ) : null,
+				)
+			);
+		}
+
 		return array(
 			'content' => array(
 				array(
@@ -553,6 +576,22 @@ function blueworx_mcp_call_tool( $name, $args, $grant ) {
 				),
 			),
 			'isError' => true,
+		);
+	}
+
+	if ( $tracked ) {
+		blueworx_mcp_changelog_record(
+			array(
+				'grant'   => $grant,
+				'tool'    => $name,
+				'args'    => $args,
+				'outcome' => 'worked',
+				'message' => '',
+				'action'  => isset( $result['_log'] ) ? (string) $result['_log'][0] : blueworx_mcp_changelog_tools()[ $name ][1],
+				'target'  => isset( $result['_log'] ) ? (string) $result['_log'][1] : blueworx_mcp_changelog_target_from_args( $name, $args ),
+				'before'  => $before,
+				'after'   => blueworx_mcp_changelog_snapshot( $name, $args, $result ),
+			)
 		);
 	}
 

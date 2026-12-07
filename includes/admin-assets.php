@@ -50,6 +50,8 @@ function blueworx_admin_design_screens() {
 		'blueworx_page_blueworx-support',
 		'blueworx_page_blueworx-mcp',
 		'admin_page_blueworx-mcp',
+		'blueworx_page_blueworx-mcp-changelog',
+		'admin_page_blueworx-mcp-changelog',
 		// Single sign-on and its log are each named twice on purpose: they hang
 		// off the BlueWorx menu while sign-on is on, and off no parent at all
 		// while it is off, and the hook suffix is different in each case. Named

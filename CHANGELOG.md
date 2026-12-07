@@ -4,6 +4,16 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.108.0] - 2026-12-07
+
+### Added
+- **Claude changelog** (BlueWorx > Claude changelog, with Connect Claude). Every add, edit and delete made through the Claude connection is now recorded for good: who made it (the administrator who approved the connection), which session (each approval is its own session), when, what it changed (the record before and after), and whether it worked. A change that was refused or failed is recorded too, with the reason.
+  - The screen lists the records newest first, 25 to a page, and can be filtered by person, by session and by worked or failed. Opening "Before and after" on a row shows only the fields that changed.
+  - Covers pages, posts and other content, categories and tags, and Forge tasks, comments and any other change made through Forge's own routes. Reading is not recorded.
+  - Passwords, keys and tokens inside a record are hidden, and a very large record is shortened.
+  - The short "Recent changes by Claude" list on the Connect Claude screen stays as it was.
+  - The record lives in its own database table, which is removed when the plugin is deleted.
+
 ## [1.107.0] - 2026-12-06
 
 ### Added
