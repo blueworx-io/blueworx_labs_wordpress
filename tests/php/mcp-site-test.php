@@ -104,7 +104,9 @@ class Fake_Server {
 			$data['_embedded'] = array( 'author' => array( 'id' => 1 ) );
 		}
 
-		$data['_links'] = array( 'self' => array( 'href' => 'x' ) );
+		if ( is_array( $data ) ) {
+			$data['_links'] = array( 'self' => array( 'href' => 'x' ) );
+		}
 
 		return $data;
 	}
@@ -470,7 +472,7 @@ $huge                                     = blueworx_mcp_tool_site_request(
 		'path'   => '/wp/v2/pages/9',
 	)
 );
-check( 'a huge answer is held back and says so', array( $huge['data'], $huge['truncated'] ), array( null, true ) );
+check( 'a huge answer is held back and says so', array( $huge['data'], $huge['truncated'] ), array( array(), true ) );
 
 // ---- The changelog.
 check( 'a read is not recorded', blueworx_mcp_changelog_tracks( 'site_request', array( 'method' => 'get' ) ), false );
@@ -854,10 +856,6 @@ blueworx_mcp_tool_site_request(
 $sent = sent_writes();
 check( '_fields is dropped from a change, so the whole record is kept', array( isset( end( $sent )->query['_fields'] ), isset( json_decode( end( $sent )->body, true )['_fields'] ) ), array( false, false ) );
 
-// Credentials are kept out of what WordPress itself says.
-check( 'a key in a message is hidden', blueworx_mcp_site_clean_text( 'Bad key sk_live_abcdef123456 and Bearer abc.def' ), 'Bad key [hidden] and Bearer [hidden]' );
-check( 'a long token is hidden', blueworx_mcp_site_clean_text( 'Token ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 rejected' ), 'Token [hidden] rejected' );
-check( 'markup goes', blueworx_mcp_site_clean_text( '<b>No</b> access' ), 'No access' );
 
 // The last steps WordPress takes before it answers.
 $GLOBALS['answers']['GET /wp/v2/pages/40']    = new Fake_Response(
@@ -912,7 +910,127 @@ $object                                   = blueworx_mcp_tool_site_request(
 		'body'   => array( 'name' => 'Obj' ),
 	)
 );
-check( 'a filter that breaks does not lose a change that was made', $object['data']['id'], 'obj' );
+check( 'a filter that breaks leaves the answer out, and says the change went through', array( $object['data'], $object['withheld'] ), array( null, true ) );
 unset( $GLOBALS['filters']['rest_post_dispatch'] );
+
+// ---- Review round 3.
+
+// Nobody's error wording is passed on, whatever code it comes with.
+$GLOBALS['answers']['POST /wp/v2/pages/77'] = new Fake_Response(
+	array(
+		'code'    => 'rest_custom_failure',
+		'message' => 'Login failed for admin with password hunter2',
+	),
+	403
+);
+$leak                                       = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/77',
+		'body'   => array( 'title' => 'x' ),
+	)
+);
+check( 'a rest_ code keeps its code', error_of( $leak ), 'rest_custom_failure' );
+check( 'but not its words', array( false === strpos( $leak->get_error_message(), 'hunter2' ), false !== strpos( $leak->get_error_message(), 'HTTP 403' ) ), array( true, true ) );
+
+// A text answer goes through the same filters.
+$GLOBALS['answers']['GET /wp/v2/pages/text']  = new Fake_Response( 'secret text', 200 );
+$GLOBALS['filters']['rest_pre_echo_response'] = function ( $data ) {
+	return is_string( $data ) ? 'filtered' : $data;
+};
+$text = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'GET',
+		'path'   => '/wp/v2/pages/text',
+	)
+);
+check( 'a text answer is filtered too', $text['data'], 'filtered' );
+unset( $GLOBALS['filters']['rest_pre_echo_response'] );
+
+// A filter that turns a success into an error is reported as one.
+$GLOBALS['answers']['PATCH /surecart/v1/products/late'] = new Fake_Response( array( 'id' => 'late' ), 200 );
+$GLOBALS['filters']['rest_post_dispatch']               = function ( $response ) {
+	$response->status = 403;
+	$response->data   = array(
+		'code'    => 'blocked_by_site',
+		'message' => 'secret reason',
+	);
+	return $response;
+};
+$late = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'PATCH',
+		'path'   => '/surecart/v1/products/late',
+		'body'   => array( 'name' => 'x' ),
+	)
+);
+check( 'the final status is the one reported', array( error_of( $late ), false !== strpos( $late->get_error_message(), 'HTTP 403' ), false === strpos( $late->get_error_message(), 'secret reason' ) ), array( 'blocked_by_site', true, true ) );
+unset( $GLOBALS['filters']['rest_post_dispatch'] );
+
+// A large new record is still named.
+$GLOBALS['answers']['POST /wp/v2/pages'] = new Fake_Response(
+	array(
+		'id'      => 88,
+		'slug'    => 'big',
+		'content' => str_repeat( 'x', BLUEWORX_MCP_SITE_MAX_ANSWER + 10 ),
+	),
+	201
+);
+$big                                     = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages',
+		'body'   => array( 'title' => 'Big' ),
+	)
+);
+check(
+	'a large answer keeps the short fields, such as the id',
+	array( $big['data'], $big['truncated'] ),
+	array(
+		array(
+			'id'   => 88,
+			'slug' => 'big',
+		),
+		true,
+	)
+);
+check(
+	'and the changelog sees them',
+	blueworx_mcp_changelog_snapshot(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/pages',
+		),
+		$big
+	)['id'],
+	88
+);
+
+// A theme folder with a space in its name.
+check( 'a template in a folder with a space is a plain path', blueworx_mcp_site_plain_path( '/wp/v2/templates/My Themes/theme//home' ), true );
+check( 'a space elsewhere is not', blueworx_mcp_site_plain_path( '/wp/v2/pages/a b' ), false );
+check(
+	'POST to the autosaves of a template is an add',
+	blueworx_mcp_changelog_kind(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/templates/theme//home/autosaves',
+		)
+	),
+	'add'
+);
+check(
+	'POST to the template itself is an edit',
+	blueworx_mcp_changelog_kind(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/templates/theme//home',
+		)
+	),
+	'edit'
+);
 
 finish();

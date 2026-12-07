@@ -126,9 +126,19 @@ function blueworx_mcp_site_not_administrator() {
  * @return bool
  */
 function blueworx_mcp_site_plain_path( $path ) {
-	if ( ! is_string( $path ) || '' === $path || '/' !== $path[0] || 1 !== preg_match( '#^[A-Za-z0-9_./-]+$#', $path ) || 1 === preg_match( '#(^|/)\.\.?(/|$)#', $path ) ) {
+	if ( ! is_string( $path ) || '' === $path || '/' !== $path[0] ) {
 		return false;
 	}
+
+	// A theme's folder may have a space in its name, which WordPress accepts in
+	// a block template's id and nowhere else.
+	$check = 1 === preg_match( '#^/wp/v2/(templates|template-parts)/#', $path ) ? str_replace( ' ', '_', $path ) : $path;
+
+	if ( 1 !== preg_match( '#^[A-Za-z0-9_./-]+$#', $check ) || 1 === preg_match( '#(^|/)\.\.?(/|$)#', $check ) ) {
+		return false;
+	}
+
+	$path = $check;
 
 	// WordPress names a block template "theme//slug" (the theme may sit in a
 	// folder, "vendor/theme//slug"), so one doubled slash is taken in those
@@ -340,21 +350,6 @@ function blueworx_mcp_site_die_handler( $message ) {
 }
 
 /**
- * Hides anything in a message that looks like a key or token, and the markup.
- *
- * @param string $text Message.
- * @return string
- */
-function blueworx_mcp_site_clean_text( $text ) {
-	$text = trim( wp_strip_all_tags( $text ) );
-	$text = preg_replace( '/\b(sk|pk|rk|whsec|ghp|gho|xox[abp])[_-][A-Za-z0-9_-]{6,}/', '[hidden]', $text );
-	$text = preg_replace( '/\bBearer\s+\S+/i', 'Bearer [hidden]', $text );
-	$text = preg_replace( '/\b[A-Za-z0-9_-]{24,}\b/', '[hidden]', $text );
-
-	return substr( $text, 0, 300 );
-}
-
-/**
  * Asks wp_die() to throw while a call runs, or puts it back.
  *
  * @param bool $on True to take over, false to put wp_die() back.
@@ -446,33 +441,45 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 		$response = rest_do_request( $request );
 		$failed   = $response->is_error();
 		$status   = (int) $response->get_status();
+		$withheld = false;
 
 		// Plain arrays first, so the filters below never meet a model object.
 		$data = json_decode( (string) wp_json_encode( $response->get_data() ), true );
 
-		if ( ! $failed && is_array( $data ) ) {
+		if ( ! $failed ) {
 			$response->set_data( $data );
 
 			try {
 				// The steps WordPress takes before it answers over HTTP, so
-				// "_fields" works and a site's own filters apply.
+				// "_fields" works and a site's own filters apply, whatever the
+				// shape of the answer.
 				$server   = rest_get_server();
-				$response = apply_filters( 'rest_post_dispatch', rest_ensure_response( $response ), $server, $request ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
-				$shaped   = $server->response_to_data( $response, false );
+				$response = rest_ensure_response( apply_filters( 'rest_post_dispatch', rest_ensure_response( $response ), $server, $request ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
+				$failed   = $response->is_error();
+				$status   = (int) $response->get_status();
+				$data     = json_decode( (string) wp_json_encode( $response->get_data() ), true );
 
-				// The links are noise.
-				if ( is_array( $shaped ) ) {
-					unset( $shaped['_links'] );
+				if ( ! $failed ) {
+					$shaped = $server->response_to_data( $response, false );
+
+					// The links are noise.
+					if ( is_array( $shaped ) ) {
+						unset( $shaped['_links'] );
+					}
+
+					$shaped = apply_filters( 'rest_pre_echo_response', $shaped, $server, $request ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
+					$data   = json_decode( (string) wp_json_encode( $shaped ), true );
 				}
-
-				$shaped = apply_filters( 'rest_pre_echo_response', $shaped, $server, $request ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
-				$data   = json_decode( (string) wp_json_encode( $shaped ), true );
 			} catch ( RuntimeException $stopped ) {
 				throw $stopped;
 			} catch ( Throwable $error ) {
-				// A filter that fails must not lose an answer for a change that
-				// has already been made: the unfiltered answer stands.
+				// A filter that fails may have been there to hide something, so
+				// the unfiltered answer is not shown. The request itself went
+				// through, and the answer is left out.
 				unset( $error );
+
+				$withheld = true;
+				$data     = null;
 			}
 		}
 	} catch ( RuntimeException $stopped ) {
@@ -492,25 +499,60 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 			return new WP_Error( $code, 'No route answers ' . $method . ' ' . $path . '. list_site_routes shows the routes and the methods each takes.' );
 		}
 
-		// Only the names of the fields refused, never what was said about them.
+		// The wording of an error is never passed on, whoever wrote it: a plugin
+		// can use any code, and its message could hold a password. What is given
+		// is the code, the status, and the names of the fields it refused.
 		$fields = is_array( $data ) && ! empty( $data['data']['params'] ) && is_array( $data['data']['params'] ) ? $data['data']['params'] : array();
 		$named  = ! empty( $fields ) ? ' Fields it did not accept: ' . implode( ', ', array_map( 'strval', array_keys( $fields ) ) ) . '.' : '';
+		$why    = array(
+			400 => 'It did not accept the request.',
+			401 => 'Not signed in for that.',
+			403 => 'Not allowed.',
+			404 => 'Not found.',
+			405 => 'That method is not allowed there.',
+			409 => 'It conflicts with what is already there.',
+			422 => 'It did not accept what was sent.',
+		);
 
-		if ( 0 === strpos( $code, 'rest_' ) ) {
-			// WordPress's own wording, with anything that looks like a key hidden.
-			$message = is_array( $data ) && isset( $data['message'] ) ? blueworx_mcp_site_clean_text( (string) $data['message'] ) : '';
-
-			return new WP_Error( $code, ( '' === $message ? 'The site refused that.' : $message ) . $named );
-		}
-
-		return new WP_Error( $code, 'The route refused that (' . $code . ', HTTP ' . $status . ').' . $named );
+		return new WP_Error( $code, 'The route refused that (' . $code . ', HTTP ' . $status . '). ' . ( $why[ $status ] ?? 'Read the record, or use list_site_routes, to see what it takes.' ) . $named );
 	}
 
 	return array(
-		'status'  => $status,
-		'data'    => $data,
-		'headers' => method_exists( $response, 'get_headers' ) ? (array) $response->get_headers() : array(),
+		'status'   => $status,
+		'data'     => $data,
+		'withheld' => $withheld,
+		'headers'  => method_exists( $response, 'get_headers' ) ? (array) $response->get_headers() : array(),
 	);
+}
+
+/**
+ * The short plain fields of a record, for an answer too large to show whole.
+ *
+ * @param mixed $data The answer.
+ * @return array|null Short scalar fields (and the count, for a list), or null.
+ */
+function blueworx_mcp_site_brief( $data ) {
+	if ( ! is_array( $data ) ) {
+		return null;
+	}
+
+	if ( blueworx_mcp_is_list( $data ) ) {
+		return array( 'items' => count( $data ) );
+	}
+
+	$brief = array();
+
+	foreach ( $data as $key => $value ) {
+		if ( is_scalar( $value ) && ( ! is_string( $value ) || strlen( $value ) <= 200 ) ) {
+			$brief[ $key ] = $value;
+		}
+
+		if ( count( $brief ) >= 40 ) {
+			break;
+		}
+	}
+
+	return $brief;
 }
 
 /**
@@ -705,8 +747,14 @@ function blueworx_mcp_tool_site_request( $args ) {
 
 	$size = strlen( (string) wp_json_encode( $data ) );
 
-	if ( $size > BLUEWORX_MCP_SITE_MAX_ANSWER ) {
-		$out['data']      = null;
+	if ( ! empty( $answer['withheld'] ) ) {
+		$out['data']     = null;
+		$out['withheld'] = true;
+		$out['note']     = 'A filter on the site stopped the answer from being shown, so it is left out. The request itself went through; read the record to check it.';
+	} elseif ( $size > BLUEWORX_MCP_SITE_MAX_ANSWER ) {
+		// What identifies the record is kept (its id and the other short plain
+		// fields), so a large new page is still named in the changelog.
+		$out['data']      = blueworx_mcp_site_brief( $data );
 		$out['truncated'] = true;
 		$out['note']      = 'The answer is too large to show (' . $size . ' bytes)' . ( 'GET' === $method ? '. Ask for less: a smaller per_page, a page number, or "_fields" to name the fields wanted.' : ', but the request went through.' );
 	} else {
