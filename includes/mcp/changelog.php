@@ -215,6 +215,11 @@ function blueworx_mcp_changelog_site_kind( $method, $path ) {
 		return 'other';
 	}
 
+	// A block template or template part is named "theme//slug"; POST to one edits it.
+	if ( 1 === preg_match( '#^/wp/v2/(templates|template-parts)/.+//.+#i', $path ) ) {
+		return 'edit';
+	}
+
 	$segments = array_values( array_filter( explode( '/', strtolower( $path ) ), 'strlen' ) );
 	$last     = (string) end( $segments );
 	$is_id    = function ( $segment ) {

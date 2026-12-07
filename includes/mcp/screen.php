@@ -118,7 +118,7 @@ function blueworx_render_mcp_page() {
 	);
 
 	echo '<section class="bw-card bw-supportcard"><div class="bw-card__head"><div class="bw-card__titles">';
-	echo '<p class="bw-card__eyebrow">' . esc_html__( 'Administrators only, content only', 'blueworx-labs-wordpress' ) . '</p>';
+	echo '<p class="bw-card__eyebrow">' . esc_html__( 'Administrators only', 'blueworx-labs-wordpress' ) . '</p>';
 	echo '<h2 class="bw-card__title">' . esc_html__( 'Claude connection', 'blueworx-labs-wordpress' ) . '</h2>';
 	echo '</div><div class="bw-card__actions">';
 	echo $switch; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built above from escaped parts.

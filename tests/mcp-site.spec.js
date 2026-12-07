@@ -37,7 +37,7 @@ async function callTool(request, token, name, args) {
   return (await response.json()).result;
 }
 
-async function connect(page, request, clientName) {
+async function connect(page, request, clientName, { stale = false } = {}) {
   const server = {
     authorization_endpoint: `${baseURL}/blueworx-oauth/authorize`,
     token_endpoint: `${baseURL}/blueworx-oauth/token`,
@@ -69,6 +69,10 @@ async function connect(page, request, clientName) {
   };
   page.on('request', watch);
   await page.goto(url.toString());
+  if (stale) {
+    // An approval page opened before the update has no site-wide consent in it.
+    await page.evaluate(() => document.querySelector('input[name="blueworx_mcp_site_consent"]')?.remove());
+  }
   await page.locator('[data-testid="bw-mcp-allow"]').click();
   await expect.poll(() => callback).toContain('code=');
   page.off('request', watch);
@@ -91,6 +95,33 @@ test.describe('Connect Claude: full access to the site', () => {
     isPlaceholder || !ADMIN_USER || !ADMIN_PASS,
     'No real staging/preview URL and/or WP_ADMIN_USER / WP_ADMIN_PASS configured yet.'
   );
+
+  test('an approval without the site-wide consent stays content only', async ({ page, request }) => {
+    const stamp = Date.now();
+
+    await login(page);
+    await setSwitch(page, true);
+
+    try {
+      const token = await connect(page, request, `Content only ${stamp}`, { stale: true });
+      const tools = (await (await request.post(MCP, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' },
+        data: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      })).json()).result.tools.map((tool) => tool.name);
+      expect(tools).toContain('list_content');
+      expect(tools).not.toContain('site_request');
+      expect(tools).not.toContain('list_site_routes');
+
+      const refused = await callTool(request, token, 'site_request', { method: 'GET', path: '/wp/v2/settings' });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain('content only');
+
+      await page.goto(CONNECT);
+      await expect(page.locator('[data-testid="bw-mcp-content-only"]')).toHaveCount(1);
+    } finally {
+      await setSwitch(page, false);
+    }
+  });
 
   test('an administrator changes settings and content through site_request, and it is all recorded', async ({ page, request }) => {
     const stamp = Date.now();
@@ -149,6 +180,8 @@ test.describe('Connect Claude: full access to the site', () => {
       expect(refused.content[0].text).toContain('plugins');
       const users = await callTool(request, token, 'site_request', { method: 'POST', path: '/wp/v2/users', body: { username: `x${stamp}`, email: `x${stamp}@example.test`, password: 'Aa1!aaaaaaaaaa' } });
       expect(users.isError).toBe(true);
+      const gone = await callTool(request, token, 'site_request', { method: 'DELETE', path: '/wp/v2/media/1', query: { force: true } });
+      expect(gone.isError).toBe(true);
       const media = await callTool(request, token, 'site_request', { method: 'POST', path: '/wp/v2/media', body: { source_url: 'https://example.test/a.jpg' } });
       expect(media.isError).toBe(true);
       const batch = await callTool(request, token, 'site_request', { method: 'POST', path: '/batch/v1', body: { requests: [{ path: '/wp/v2/users' }] } });

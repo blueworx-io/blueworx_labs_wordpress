@@ -79,6 +79,10 @@ class Fake_Response {
 		return $this->status >= 400;
 	}
 
+	public function set_data( $data ) {
+		$this->data = $data;
+	}
+
 	public function get_data() {
 		return $this->data;
 	}
@@ -120,6 +124,7 @@ class Fake_Server {
 		$all['/wp/v2/plugins']             = $open( array( 'GET', 'POST' ) );
 		$all['/wp/v2/users/(?P<id>[\d]+)'] = $open( array( 'GET', 'POST' ) );
 		$all['/wp/v2/pages/(?P<id>[\d]+)'] = $open( array( 'GET', 'POST', 'DELETE' ) );
+		$all['/wp/v2/media/(?P<id>[\d]+)'] = $open( array( 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' ) );
 		$all['/wp/v2/templates/(?P<id>([^\/:<>\*\?"\|]+(?:\/[^\/:<>\*\?"\|]+)?)[\/\w%-]+)'] = $open( array( 'GET', 'POST' ) );
 		$all['/batch/v1']                           = $open( array( 'POST' ) );
 		$all['/surecart/v1/products']               = $open( array( 'GET', 'POST' ) );
@@ -456,7 +461,7 @@ $bad                                     = blueworx_mcp_tool_site_request(
 	)
 );
 check( 'WordPress\'s own refusal comes back', error_of( $bad ), 'rest_invalid_param' );
-check( 'with the field it names', false !== strpos( $bad->get_error_message(), 'Invalid parameter.' ), true );
+check( 'with the field it names, and nothing said about it', array( false !== strpos( $bad->get_error_message(), 'status' ), false === strpos( $bad->get_error_message(), 'Invalid parameter.' ) ), array( true, true ) );
 
 $GLOBALS['answers']['GET /wp/v2/pages/9'] = new Fake_Response( array( 'content' => str_repeat( 'x', BLUEWORX_MCP_SITE_MAX_ANSWER + 10 ) ), 200 );
 $huge                                     = blueworx_mcp_tool_site_request(
@@ -748,7 +753,7 @@ $died                                        = blueworx_mcp_tool_site_request(
 	)
 );
 check( 'a wp_die() comes back as a refusal', error_of( $died ), 'request_stopped' );
-check( 'with its words, without markup', $died->get_error_message(), 'WordPress stopped this: This is a Commerce page. It cannot be deleted.' );
+check( 'in words of our own, not the guard\'s', $died->get_error_message(), 'WordPress stopped this change: a guard on the site refused it (for example, a page the site is served from cannot be deleted). Check the item in the WordPress admin.' );
 check( 'and wp_die() is put back', $GLOBALS['hooks']['wp_die_json_handler'], array() );
 
 // Files stay out.
@@ -775,14 +780,139 @@ $plain                                     = blueworx_mcp_tool_site_request(
 		'path'   => '/wp/v2/pages/12',
 	)
 );
-check( 'links are left out unless asked for', array_key_exists( '_links', $plain['data'] ), false );
-$embedded = blueworx_mcp_tool_site_request(
+check( 'links are left out', array_key_exists( '_links', $plain['data'] ), false );
+
+// ---- Review round 2.
+
+// Files: details can be edited, nothing added or deleted, and the list shows what is open.
+check( 'a media item cannot be deleted', '' !== blueworx_mcp_site_blocked_reason( 'DELETE', '/wp/v2/media/5' ), true );
+check( 'its details can be edited', blueworx_mcp_site_blocked_reason( 'PATCH', '/wp/v2/media/5' ), '' );
+$media = blueworx_mcp_tool_list_site_routes( array( 'search' => 'media' ) );
+check( 'the list shows the media edits that are open', array_column( $media['routes'], 'method' ), array( 'GET', 'POST', 'PUT', 'PATCH' ) );
+
+// Templates in a theme's folder.
+check( 'a template in a theme folder is a plain path', blueworx_mcp_site_plain_path( '/wp/v2/templates/vendor/theme//home' ), true );
+check( 'and its template part', blueworx_mcp_site_plain_path( '/wp/v2/template-parts/vendor/theme//header' ), true );
+check( 'but not a doubled slash before the theme', blueworx_mcp_site_plain_path( '/wp/v2/templates//theme//home' ), false );
+check(
+	'POST to a template edits it',
+	blueworx_mcp_changelog_kind(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/templates/theme//home',
+		)
+	),
+	'edit'
+);
+check(
+	'POST to the template list adds one',
+	blueworx_mcp_changelog_kind(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/templates',
+		)
+	),
+	'add'
+);
+
+// _embed is not offered; _fields is for reading.
+$before = count( $GLOBALS['sent'] );
+check(
+	'_embed is refused',
+	error_of(
+		blueworx_mcp_tool_site_request(
+			array(
+				'method' => 'GET',
+				'path'   => '/wp/v2/pages/12',
+				'query'  => array( '_embed' => '1' ),
+			)
+		)
+	),
+	'embed_not_offered'
+);
+check( 'and nothing was sent', count( $GLOBALS['sent'] ), $before );
+$GLOBALS['answers']['POST /wp/v2/pages'] = new Fake_Response(
 	array(
-		'method' => 'GET',
-		'path'   => '/wp/v2/pages/12',
-		'query'  => array( '_embed' => '1' ),
+		'id'    => 31,
+		'title' => 'New',
+	),
+	201
+);
+blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages',
+		'query'  => array( '_fields' => 'title' ),
+		'body'   => array(
+			'_fields' => 'title',
+			'title'   => 'New',
+		),
 	)
 );
-check( '_embed brings what it embeds', isset( $embedded['data']['_embedded']['author'] ), true );
+$sent = sent_writes();
+check( '_fields is dropped from a change, so the whole record is kept', array( isset( end( $sent )->query['_fields'] ), isset( json_decode( end( $sent )->body, true )['_fields'] ) ), array( false, false ) );
+
+// Credentials are kept out of what WordPress itself says.
+check( 'a key in a message is hidden', blueworx_mcp_site_clean_text( 'Bad key sk_live_abcdef123456 and Bearer abc.def' ), 'Bad key [hidden] and Bearer [hidden]' );
+check( 'a long token is hidden', blueworx_mcp_site_clean_text( 'Token ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 rejected' ), 'Token [hidden] rejected' );
+check( 'markup goes', blueworx_mcp_site_clean_text( '<b>No</b> access' ), 'No access' );
+
+// The last steps WordPress takes before it answers.
+$GLOBALS['answers']['GET /wp/v2/pages/40']    = new Fake_Response(
+	array(
+		'id'          => 40,
+		'secret_note' => 'x',
+	),
+	200
+);
+$GLOBALS['filters']['rest_pre_echo_response'] = function ( $data ) {
+	unset( $data['secret_note'] );
+	return $data;
+};
+$echoed                                       = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'GET',
+		'path'   => '/wp/v2/pages/40',
+	)
+);
+check( 'the site\'s own last filter applies', array_key_exists( 'secret_note', $echoed['data'] ), false );
+unset( $GLOBALS['filters']['rest_pre_echo_response'] );
+
+// A route that answers with an object does not break the field filter, and a filter that fails does not lose the answer.
+$GLOBALS['answers']['PATCH /surecart/v1/products/obj'] = new Fake_Response(
+	(object) array(
+		'id'   => 'obj',
+		'name' => 'Obj',
+	),
+	200
+);
+$GLOBALS['filters']['rest_post_dispatch']              = function ( $response ) {
+	$data             = $response->get_data();
+	$data['filtered'] = true;
+	$response->set_data( $data );
+	return $response;
+};
+$object = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'PATCH',
+		'path'   => '/surecart/v1/products/obj',
+		'body'   => array( 'name' => 'Obj' ),
+	)
+);
+check( 'the filter meets an array, not an object', array( $object['data']['id'], $object['data']['filtered'] ), array( 'obj', true ) );
+$GLOBALS['filters']['rest_post_dispatch'] = function () {
+	throw new Exception( 'a plugin filter broke' );
+};
+$object                                   = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'PATCH',
+		'path'   => '/surecart/v1/products/obj',
+		'body'   => array( 'name' => 'Obj' ),
+	)
+);
+check( 'a filter that breaks does not lose a change that was made', $object['data']['id'], 'obj' );
+unset( $GLOBALS['filters']['rest_post_dispatch'] );
 
 finish();

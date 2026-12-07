@@ -11,7 +11,7 @@ on the site" below), change the site's settings, SureCart's products, prices
 and other store records, and the settings other plugins keep. Where Forge is
 installed, it can also work with Forge projects and tasks (see below).
 
-Claude **cannot**: add files to the media library, install, switch on or delete plugins or
+Claude **cannot**: add files to the media library or delete them, install, switch on or delete plugins or
 themes, or create or change users or application passwords. Only an
 administrator can use any of it.
 

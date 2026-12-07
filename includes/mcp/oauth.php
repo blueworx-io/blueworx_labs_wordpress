@@ -1399,7 +1399,8 @@ function blueworx_mcp_handle_authorize( $method ) {
 			'redirect_uri'   => $params['redirect_uri'],
 			'code_challenge' => $params['code_challenge'],
 			'user_id'        => get_current_user_id(),
-			'site_access'    => true,
+			// Only the approval form that lists site-wide changes sends this; a page opened before it did cannot grant them.
+			'site_access'    => ! empty( $_POST['blueworx_mcp_site_consent'] ),
 			'issued'         => time(),
 			'expires'        => time() + BLUEWORX_MCP_CODE_TTL,
 		),
@@ -1521,6 +1522,7 @@ function blueworx_mcp_render_consent( $client, $params ) {
 	</p>
 	<form method="post" action="<?php echo esc_url( home_url( '/blueworx-oauth/authorize' ) ); ?>">
 		<?php wp_nonce_field( 'blueworx_mcp_authorize_' . $client['client_id'] ); ?>
+		<input type="hidden" name="blueworx_mcp_site_consent" value="1" />
 		<?php foreach ( $params as $name => $value ) : ?>
 			<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="<?php echo esc_attr( $value ); ?>" />
 		<?php endforeach; ?>
