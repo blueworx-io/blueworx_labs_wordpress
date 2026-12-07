@@ -207,4 +207,16 @@ function blueworx_uninstall_site() {
 	wp_clear_scheduled_hook( 'blueworx_weekly_cleanup' );
 	wp_clear_scheduled_hook( 'blueworx_weekly_cleanup_more' );
 	wp_clear_scheduled_hook( 'blueworx_weekly_speed_report' );
+
+	// Google speed checks and the collector: switches, settings, results and events.
+	foreach ( array( 'blueworx_feature_pagespeed', 'blueworx_feature_pagespeed_hub', 'blueworx_psi_threshold', 'blueworx_psi_pages', 'blueworx_psi_api_key', 'blueworx_psi_hub_url', 'blueworx_psi_hub_site_key', 'blueworx_psi_hub_key_hash', 'blueworx_psi_history', 'blueworx_psi_run', 'blueworx_psi_sent', 'blueworx_psi_digest_last' ) as $blueworx_psi_option ) {
+		delete_option( $blueworx_psi_option );
+	}
+
+	// Each collected site's report is an option of its own, named from a fixed start.
+	$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( 'blueworx_psi_site_' ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Uninstall; the table name is core's own.
+
+	wp_clear_scheduled_hook( 'blueworx_weekly_pagespeed' );
+	wp_clear_scheduled_hook( 'blueworx_pagespeed_step' );
+	wp_clear_scheduled_hook( 'blueworx_weekly_pagespeed_digest' );
 }

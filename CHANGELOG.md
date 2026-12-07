@@ -4,6 +4,23 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.107.0] - 2026-12-06
+
+### Added
+- **Google speed checks for every site** (Performance, on by default). Once a week, and when an administrator presses Check speed now, the site asks Google (PageSpeed Insights) to check its home page and up to four other pages (the first three links of the main menu, or the pages chosen on the screen) on a phone and on a desktop. Each check is a separate small background job, so no page waits on Google.
+  - The scores, the main timings and the biggest things to fix are kept as a history of the last 26 rounds, shown on the same screen.
+  - A page is flagged when it scores below an agreed level (70 by default, set on the screen) or falls ten points or more since the last round.
+  - A site Google cannot reach (local, private or `.test` addresses) says so and runs nothing.
+  - A Google API key (free) lifts Google's limit. Set it on the screen or as `BLUEWORX_PSI_API_KEY` in `wp-config.php`.
+- **One combined report.** Each site can send its finished round to one collecting site (address and shared key on the screen). The new switch **Collect speed checks from other sites** (off by default) turns a site into that collector: it takes reports only from a caller with the key, keeps each site's latest, and sends one email a week with the sites that need attention first, then every site slowest first, then any site silent for over 10 days. A site with no collector set emails only when one of its pages is flagged.
+  - The collector works on plain permalinks too (the site address is enough; the full route address also works), is let through Site Protection for that one address only, and keeps each site's report separately so reports arriving together never overwrite each other.
+  - A check the host stops half way is tried again, then written down as not finished. A site whose scheduled jobs run late still finishes its round. The screen shows why a check failed and what Google says to fix first, and keeps all 26 rounds. Pages on plain permalinks (/?page_id=42) and addresses with accented letters are checked as given.
+  - Site Protection lets through only a JSON report to exactly the collector's route on the site's front door, and drops any form fields sent with it. The collector lists the newest 300 reports by the time of each report, and forgets a site silent for four months. On a site in a folder, a page copied from the browser (such as /news/contact/) is taken in below the folder once.
+  - A report is let through Site Protection only when its address carries nothing else: no other route, method override or argument in the query, so it cannot be used to reach any other part of the site. The "Other pages to check" box shows pages as a browser does, so saving the screen again never takes a site's folder off twice.
+  - The collector reads a report's address exactly as it came and turns away any that holds an encoded character or a tag, so an address cannot be made to spell the route only after WordPress decodes it.
+- Draft rules for building fast sites, and the steps for the first full round across all sites, in `docs/pagespeed.md` (the rules are for the Foundation repo).
+- Overlaps the existing weekly speed report and slow-page log, which stay as they are: they measure the server, these measure what a visitor's browser gets.
+
 ## [1.106.0] - 2026-12-04
 
 ### Added

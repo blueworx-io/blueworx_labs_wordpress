@@ -341,6 +341,21 @@ function blueworx_get_feature_definitions() {
 			'detail'      => 'speed_report',
 			'guide'       => false,
 		),
+		'pagespeed'             => array(
+			'label'       => __( 'Google speed checks', 'blueworx-labs-wordpress' ),
+			'description' => __( 'Once a week, asks Google (PageSpeed Insights) to check the home page and a few key pages on a phone and a desktop, keeps the scores so you can see if the site gets faster or slower, and flags any page below the agreed level. Results go to one combined email, not one per site.', 'blueworx-labs-wordpress' ),
+			'section'     => 'performance',
+			'detail'      => 'pagespeed',
+			'guide'       => false,
+		),
+		'pagespeed_hub'         => array(
+			'label'       => __( 'Collect speed checks from other sites', 'blueworx-labs-wordpress' ),
+			'description' => __( 'For the one site that gathers every site\'s Google speed results into a single weekly email. Opens a route that accepts a report from a site that holds the shared key. Leave this off on every other site.', 'blueworx-labs-wordpress' ),
+			'section'     => 'performance',
+			'default'     => '0',
+			'detail'      => 'pagespeed_hub',
+			'guide'       => false,
+		),
 		'menu_editor'           => array(
 			'label'       => __( 'Menu editor', 'blueworx-labs-wordpress' ),
 			'description' => __( 'Lets you reorder menu items, hide them, or move them into More.', 'blueworx-labs-wordpress' ),

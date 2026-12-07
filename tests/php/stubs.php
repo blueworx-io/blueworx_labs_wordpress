@@ -153,7 +153,7 @@ function wp_remote_get( $url, $args = array() ) {
 	}
 
 	return array(
-		'code' => 200,
+		'code' => isset( $GLOBALS['http_codes'][ $url ] ) ? $GLOBALS['http_codes'][ $url ] : 200,
 		'body' => wp_json_encode( $GLOBALS['http'][ $url ] ),
 	);
 }

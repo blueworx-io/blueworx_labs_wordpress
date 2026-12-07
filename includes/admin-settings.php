@@ -383,6 +383,7 @@ function blueworx_save_feature_settings() {
 	blueworx_save_revisions_settings();
 	blueworx_save_bot_control_settings();
 	blueworx_save_speed_settings();
+	blueworx_save_pagespeed_settings();
 
 	set_transient( 'blueworx_labs_notice', __( 'Settings saved.', 'blueworx-labs-wordpress' ), 30 );
 
@@ -856,6 +857,14 @@ function blueworx_render_feature_detail( $key ) {
 function blueworx_get_feature_detail_html( $key ) {
 	if ( in_array( $key, array( 'slow_log', 'speed_report', 'weekly_cleanup' ), true ) ) {
 		return blueworx_speed_detail_html( $key );
+	}
+
+	if ( 'pagespeed' === $key ) {
+		return blueworx_psi_detail_html();
+	}
+
+	if ( 'pagespeed_hub' === $key ) {
+		return blueworx_psi_hub_detail_html();
 	}
 
 	if ( 'login' === $key ) {
