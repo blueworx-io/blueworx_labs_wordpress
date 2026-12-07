@@ -138,6 +138,7 @@ function blueworx_mcp_changelog_tools() {
 		'update_task'      => array( 'edit', 'updated' ),
 		'add_task_comment' => array( 'add', 'commented on' ),
 		'forge_request'    => array( 'other', 'called' ),
+		'site_request'     => array( 'other', 'called' ),
 	);
 }
 
@@ -153,8 +154,8 @@ function blueworx_mcp_changelog_tracks( $name, $args ) {
 		return false;
 	}
 
-	// forge_request reads too; only its writes are changes.
-	if ( 'forge_request' === $name ) {
+	// forge_request and site_request read too; only their writes are changes.
+	if ( 'forge_request' === $name || 'site_request' === $name ) {
 		return 'GET' !== strtoupper( trim( (string) ( $args['method'] ?? '' ) ) );
 	}
 
@@ -180,7 +181,58 @@ function blueworx_mcp_changelog_kind( $name, $args ) {
 		return $kinds[ strtoupper( trim( (string) ( $args['method'] ?? '' ) ) ) ] ?? 'other';
 	}
 
+	if ( 'site_request' === $name ) {
+		return blueworx_mcp_changelog_site_kind( strtoupper( trim( (string) ( $args['method'] ?? '' ) ) ), trim( (string) ( $args['path'] ?? '' ) ) );
+	}
+
 	return blueworx_mcp_changelog_tools()[ $name ][0] ?? 'other';
+}
+
+/**
+ * Works out the kind of change a site_request made.
+ *
+ * PUT and PATCH edit and DELETE deletes. A POST is an add, except where it is
+ * plainly aimed at one record (WordPress edits with POST) or at a settings
+ * route that has only one record: that is an edit. A POST to an action on a
+ * record (".../orders/<id>/cancel") is neither, so it is "other".
+ *
+ * @param string $method Upper-case HTTP method.
+ * @param string $path   Path as given.
+ * @return string add, edit, delete or other.
+ */
+function blueworx_mcp_changelog_site_kind( $method, $path ) {
+	$kinds = array(
+		'PUT'    => 'edit',
+		'PATCH'  => 'edit',
+		'DELETE' => 'delete',
+	);
+
+	if ( isset( $kinds[ $method ] ) ) {
+		return $kinds[ $method ];
+	}
+
+	if ( 'POST' !== $method ) {
+		return 'other';
+	}
+
+	$segments = array_values( array_filter( explode( '/', strtolower( $path ) ), 'strlen' ) );
+	$last     = (string) end( $segments );
+	$is_id    = function ( $segment ) {
+		return 1 === preg_match( '/^(\d+|[a-f0-9-]{16,})$/', $segment );
+	};
+
+	if ( $is_id( $last ) || 1 === preg_match( '/(^|[-_])(settings?|protocol)$/', $last ) ) {
+		return 'edit';
+	}
+
+	// An id earlier in the path, with something after it, is an action on that record.
+	foreach ( array_slice( $segments, 0, -1 ) as $segment ) {
+		if ( $is_id( $segment ) ) {
+			return 'other';
+		}
+	}
+
+	return 'add';
 }
 
 /**
@@ -316,6 +368,9 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null, $after =
 
 				return blueworx_mcp_changelog_forge_after( $task, $saved );
 
+			case 'site_request':
+				return blueworx_mcp_changelog_site_snapshot( $args, $result, $after );
+
 			case 'forge_request':
 				$record = blueworx_mcp_changelog_forge_record_path( $args );
 
@@ -359,6 +414,41 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null, $after =
 		unset( $result['_log'] );
 
 		return $result;
+	}
+
+	return null;
+}
+
+/**
+ * Reads the record a site_request is about, as it is right now.
+ *
+ * The record is whatever a plain GET of the same path gives (a product, the
+ * site's settings). Where that is a list, or cannot be read, the write is not
+ * about one existing record, so there is no "before"; and the "after" is the
+ * answer the route gave (a new record, a deleted one's last state).
+ *
+ * @param array      $args   site_request arguments.
+ * @param array|null $result The tool's answer, once it has one.
+ * @param bool       $after  Whether this is the "after" read.
+ * @return array|null
+ */
+function blueworx_mcp_changelog_site_snapshot( $args, $result, $after ) {
+	$path   = isset( $args['path'] ) && is_string( $args['path'] ) ? trim( $args['path'] ) : '';
+	$method = strtoupper( trim( (string) ( $args['method'] ?? '' ) ) );
+
+	if ( ! blueworx_mcp_site_plain_path( $path ) || '' !== blueworx_mcp_site_blocked_reason( $method, $path ) ) {
+		return null;
+	}
+
+	$record = blueworx_mcp_site_read( $path );
+
+	if ( ! $after || null !== $record ) {
+		return $record;
+	}
+
+	// The record is gone or was never a single record: what the route said.
+	if ( null !== $result && isset( $result['data'] ) && is_array( $result['data'] ) ) {
+		return $result['data'];
 	}
 
 	return null;
@@ -474,6 +564,18 @@ function blueworx_mcp_changelog_target_from_args( $name, $args ) {
 		}
 
 		return 'Forge ' . strtoupper( preg_replace( '/[^A-Za-z]/', '', (string) ( $args['method'] ?? '' ) ) ) . ' ' . $path;
+	}
+
+	if ( 'site_request' === $name ) {
+		$path = trim( (string) ( $args['path'] ?? '' ) );
+
+		// A path that is refused may carry anything, such as a key in a query
+		// string, so only a plain one is written down.
+		if ( ! blueworx_mcp_site_plain_path( $path ) ) {
+			$path = '(path refused)';
+		}
+
+		return 'Site ' . strtoupper( preg_replace( '/[^A-Za-z]/', '', (string) ( $args['method'] ?? '' ) ) ) . ' ' . $path;
 	}
 
 	foreach ( array( 'type', 'taxonomy' ) as $key ) {

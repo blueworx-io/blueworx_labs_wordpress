@@ -1,0 +1,492 @@
+<?php
+/**
+ * BlueWorx: Connect Claude — full access to the site's own routes.
+ *
+ * Two tools open the rest of the site to the administrator who approved the
+ * connection: list_site_routes shows every route the site answers (WordPress's
+ * own, SureCart's, and any other plugin's), and site_request calls one. That is
+ * how Claude changes SureCart's products, prices, settings and other store
+ * records, the site's settings, content, and the settings each plugin keeps on
+ * its own screens.
+ *
+ * It works the way forge_request does for Forge: the call runs inside this
+ * request through WordPress's own REST layer (rest_do_request()), as the
+ * connected administrator, so each route's own permission checks, validation
+ * and hooks all apply exactly as they do in the admin. The tools add no way in
+ * that the administrator did not already have. On top of that:
+ *
+ * - Only an administrator can use either tool, checked on every call as well as
+ *   when the connection is made.
+ * - A few routes are never callable, because they would hand over the site
+ *   rather than change it: installing, activating or deleting plugins and
+ *   themes, creating or changing users, application passwords, and the batch
+ *   route (which could reach any of those). Forge has its own tool.
+ * - Anything that looks like a secret is taken out of every answer.
+ * - Every change is recorded in the Claude changelog (includes/mcp/changelog.php).
+ *
+ * @package BlueWorxLabs
+ */
+
+// Prevent direct file access.
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * The most routes list_site_routes names in one answer.
+ */
+define( 'BLUEWORX_MCP_SITE_MAX_ROUTES', 300 );
+
+/**
+ * The most an answer may hold, in bytes of JSON, before it is held back.
+ */
+define( 'BLUEWORX_MCP_SITE_MAX_ANSWER', 150000 );
+
+/**
+ * The HTTP methods site_request may use.
+ *
+ * @return string[]
+ */
+function blueworx_mcp_site_methods() {
+	return array( 'GET', 'POST', 'PUT', 'PATCH', 'DELETE' );
+}
+
+/**
+ * The refusal for anyone who is not an administrator, or null for one who is.
+ *
+ * @return WP_Error|null
+ */
+function blueworx_mcp_site_not_administrator() {
+	if ( current_user_can( 'manage_options' ) ) {
+		return null;
+	}
+
+	return new WP_Error( 'not_administrator', 'Only an administrator can use this tool.' );
+}
+
+/**
+ * Whether a path is one site_request would take, by its shape alone.
+ *
+ * Starts with "/", holds only the characters WordPress's routes use, and does
+ * not climb with "..", repeat a slash or carry a query string.
+ *
+ * @param mixed $path Path.
+ * @return bool
+ */
+function blueworx_mcp_site_plain_path( $path ) {
+	return is_string( $path )
+		&& '' !== $path
+		&& '/' === $path[0]
+		&& 1 === preg_match( '#^[A-Za-z0-9_./-]+$#', $path )
+		&& 1 !== preg_match( '#(^|/)\.\.?(/|$)#', $path )
+		&& false === strpos( $path, '//' );
+}
+
+/**
+ * The routes that are never callable, with the reason each is kept out.
+ *
+ * Each entry: the path it starts at, the methods it is closed to ('*' for all,
+ * or 'write' for everything except GET), and the reason.
+ *
+ * @return array[]
+ */
+function blueworx_mcp_site_blocked_routes() {
+	return array(
+		array( '/batch', '*', 'The batch route can reach any other route, including the ones that are closed.' ),
+		array( '/wp/v2/plugins', 'write', 'Installing, switching on, switching off and deleting plugins is not offered to Claude. Do it from the WordPress Plugins screen.' ),
+		array( '/wp/v2/themes', 'write', 'Changing themes is not offered to Claude. Do it from the WordPress Appearance screen.' ),
+		array( '/wp/v2/users', 'write', 'Creating or changing users, roles and passwords is not offered to Claude. Do it from the WordPress Users screen.' ),
+		array( '/wp/v2/block-directory', '*', 'Installing plugins from the block directory is not offered to Claude.' ),
+		array( '/blueworx-forge/', '*', 'Forge has its own tools: use forge_request and list_forge_routes.' ),
+	);
+}
+
+/**
+ * Why a call is not allowed to go ahead, or an empty string when it is.
+ *
+ * Compared in lower case, with any trailing slash gone, because WordPress
+ * matches routes without regard to case.
+ *
+ * @param string $method HTTP method.
+ * @param string $path   Path, already checked with blueworx_mcp_site_plain_path().
+ * @return string The reason, or an empty string.
+ */
+function blueworx_mcp_site_blocked_reason( $method, $path ) {
+	$path   = strtolower( rtrim( $path, '/' ) );
+	$method = strtoupper( $method );
+
+	if ( false !== strpos( $path, '/application-passwords' ) ) {
+		return 'Application passwords cannot be made or changed by Claude.';
+	}
+
+	foreach ( blueworx_mcp_site_blocked_routes() as $blocked ) {
+		list( $start, $methods, $reason ) = $blocked;
+
+		$start = rtrim( $start, '/' );
+
+		if ( $path !== $start && 0 !== strpos( $path, $start . '/' ) ) {
+			continue;
+		}
+
+		if ( '*' === $methods || 'GET' !== $method ) {
+			return $reason;
+		}
+	}
+
+	return '';
+}
+
+/**
+ * Turns a route pattern into the form site_request takes.
+ *
+ * "/wp/v2/posts/(?P<id>[\d]+)" becomes "/wp/v2/posts/{id}". Walks the pattern so
+ * a placeholder with brackets inside it is still one placeholder.
+ *
+ * @param string $route Route pattern as WordPress stores it.
+ * @return string
+ */
+function blueworx_mcp_site_route_label( $route ) {
+	$out = '';
+	$len = strlen( $route );
+	$i   = 0;
+
+	while ( $i < $len ) {
+		if ( '(' !== $route[ $i ] || '(?P<' !== substr( $route, $i, 4 ) ) {
+			$out .= $route[ $i ];
+			++$i;
+			continue;
+		}
+
+		$end  = strpos( $route, '>', $i );
+		$name = false === $end ? '' : substr( $route, $i + 4, $end - $i - 4 );
+		$out .= '{' . $name . '}';
+
+		// Skip to the bracket that closes this one.
+		$depth = 0;
+
+		for ( ; $i < $len; $i++ ) {
+			if ( '\\' === $route[ $i ] ) {
+				++$i;
+			} elseif ( '(' === $route[ $i ] ) {
+				++$depth;
+			} elseif ( ')' === $route[ $i ] && 0 === --$depth ) {
+				++$i;
+				break;
+			}
+		}
+	}
+
+	return $out;
+}
+
+/**
+ * Describes the two site tools, for tools/list.
+ *
+ * @return array Tool definitions.
+ */
+function blueworx_mcp_site_tool_definitions() {
+	return array(
+		array(
+			'name'        => 'list_site_routes',
+			'title'       => 'List site routes',
+			'description' => 'Lists what this site can be asked to do, so site_request can be used. With no arguments it names the groups of routes (core WordPress under wp/v2, SureCart under surecart/v1, and each other plugin\'s own). Give a namespace (e.g. "surecart/v1") and/or search words (e.g. "products", "settings") to list the routes, each with its methods and its path, where {placeholders} are filled in when calling. Closed routes are not listed. Administrators only. Read only.',
+			'inputSchema' => array(
+				'type'       => 'object',
+				'properties' => array(
+					'namespace' => array(
+						'type'        => 'string',
+						'description' => 'Only this group of routes, e.g. "wp/v2" or "surecart/v1".',
+					),
+					'search'    => array(
+						'type'        => 'string',
+						'description' => 'Only routes whose path holds these words.',
+					),
+				),
+			),
+			'annotations' => array(
+				'readOnlyHint'  => true,
+				'openWorldHint' => false,
+			),
+		),
+		array(
+			'name'        => 'site_request',
+			'title'       => 'Call a site route',
+			'description' => 'Calls any route of this site as the administrator who connected Claude: change SureCart (products, prices, coupons, store settings and other store records, under /surecart/v1), the site\'s settings (/wp/v2/settings), content of any kind, and the settings other plugins keep on their own screens. The route\'s own permission checks and validation apply, and every change is recorded in the Claude changelog. Use list_site_routes to find the route and what it takes; read a record with GET before changing it. Send the fields to change as "body" (an object) and anything that belongs in the address after "?" as "query" (an object, e.g. {"force": true} or {"per_page": 20}). Never offered: installing, switching on or deleting plugins and themes, creating or changing users, application passwords, and the batch route. Administrators only.',
+			'inputSchema' => array(
+				'type'       => 'object',
+				'properties' => array(
+					'method' => array(
+						'type'        => 'string',
+						'enum'        => blueworx_mcp_site_methods(),
+						'description' => 'GET reads. POST adds, and updates on WordPress routes. PUT and PATCH change. DELETE removes.',
+					),
+					'path'   => array(
+						'type'        => 'string',
+						'description' => 'The route, starting with "/", with any placeholder filled in and no "?" part, e.g. "/surecart/v1/products/<id>" or "/wp/v2/settings".',
+					),
+					'query'  => array(
+						'type'        => 'object',
+						'description' => 'Parameters that belong in the address after "?".',
+					),
+					'body'   => array(
+						'type'        => 'object',
+						'description' => 'The fields to send, as a JSON object.',
+					),
+				),
+				'required'   => array( 'method', 'path' ),
+			),
+			'annotations' => array(
+				'readOnlyHint'    => false,
+				'destructiveHint' => true,
+				'openWorldHint'   => false,
+			),
+		),
+	);
+}
+
+/**
+ * Maps the site tool names to the functions that run them.
+ *
+ * @return array Callables keyed by tool name.
+ */
+function blueworx_mcp_site_tool_handlers() {
+	return array(
+		'list_site_routes' => 'blueworx_mcp_tool_list_site_routes',
+		'site_request'     => 'blueworx_mcp_tool_site_request',
+	);
+}
+
+/**
+ * Runs one request through WordPress's own REST layer, as the current user.
+ *
+ * Unlike blueworx_mcp_rest(), the answer is round-tripped through JSON so a
+ * route that hands back model objects (SureCart does) gives the plain arrays an
+ * HTTP caller would see, and the error's code and details are kept.
+ *
+ * @param string     $method HTTP method.
+ * @param string     $path   Path.
+ * @param array      $query  Query parameters.
+ * @param array|null $body   Body fields, or null.
+ * @return array|WP_Error array( 'status', 'data', 'headers' ), or why it was refused.
+ */
+function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = null ) {
+	$request = new WP_REST_Request( $method, $path );
+
+	if ( ! empty( $query ) ) {
+		$request->set_query_params( $query );
+	}
+
+	if ( null !== $body ) {
+		$request->set_header( 'Content-Type', 'application/json' );
+		$request->set_body( wp_json_encode( $body ) );
+	}
+
+	$response = rest_do_request( $request );
+	$data     = json_decode( (string) wp_json_encode( $response->get_data() ), true );
+
+	if ( $response->is_error() ) {
+		$code    = is_array( $data ) && isset( $data['code'] ) ? (string) $data['code'] : 'request_failed';
+		$message = is_array( $data ) && isset( $data['message'] ) ? wp_strip_all_tags( (string) $data['message'] ) : '';
+
+		if ( 'rest_no_route' === $code ) {
+			return new WP_Error( $code, 'No route answers ' . $method . ' ' . $path . '. list_site_routes shows the routes and the methods each takes.' );
+		}
+
+		$message = '' === $message ? 'The site refused that.' : $message;
+
+		// A refused field says which one, so say so.
+		if ( is_array( $data ) && ! empty( $data['data']['params'] ) && is_array( $data['data']['params'] ) ) {
+			$message .= ' ' . wp_json_encode( blueworx_mcp_surecart_scrub( $data['data']['params'] ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		}
+
+		return new WP_Error( $code, $message );
+	}
+
+	return array(
+		'status'  => (int) $response->get_status(),
+		'data'    => $data,
+		'headers' => method_exists( $response, 'get_headers' ) ? (array) $response->get_headers() : array(),
+	);
+}
+
+/**
+ * Reads one record by a plain GET, for the changelog. Never throws.
+ *
+ * @param string $path Path of the record.
+ * @return array|null The record, or null when it cannot be read, or the path is a list of them.
+ */
+function blueworx_mcp_site_read( $path ) {
+	if ( ! blueworx_mcp_site_plain_path( $path ) || '' !== blueworx_mcp_site_blocked_reason( 'GET', $path ) || null !== blueworx_mcp_site_not_administrator() ) {
+		return null;
+	}
+
+	try {
+		$answer = blueworx_mcp_site_dispatch( 'GET', $path );
+	} catch ( Throwable $error ) {
+		return null;
+	}
+
+	if ( is_wp_error( $answer ) || ! is_array( $answer['data'] ) || array() === $answer['data'] ) {
+		return null;
+	}
+
+	// A list is a collection, not the record a write is about.
+	if ( blueworx_mcp_is_list( $answer['data'] ) ) {
+		return null;
+	}
+
+	return $answer['data'];
+}
+
+/**
+ * Tool: list the routes this site answers.
+ *
+ * @param array $args Tool arguments.
+ * @return array|WP_Error
+ */
+function blueworx_mcp_tool_list_site_routes( $args ) {
+	$refused = blueworx_mcp_site_not_administrator();
+
+	if ( $refused ) {
+		return $refused;
+	}
+
+	$server    = rest_get_server();
+	$search    = isset( $args['search'] ) && is_scalar( $args['search'] ) ? strtolower( trim( (string) $args['search'] ) ) : '';
+	$namespace = isset( $args['namespace'] ) && is_scalar( $args['namespace'] ) ? trim( (string) $args['namespace'], " \t\n\r/" ) : '';
+
+	if ( '' === $search && '' === $namespace ) {
+		$groups = array();
+
+		foreach ( $server->get_namespaces() as $name ) {
+			$groups[] = array(
+				'namespace' => (string) $name,
+				'routes'    => count( $server->get_routes( (string) $name ) ),
+			);
+		}
+
+		return array(
+			'namespaces' => $groups,
+			'note'       => 'Give a namespace and/or search words to list the routes in it.',
+		);
+	}
+
+	$found = array();
+
+	foreach ( $server->get_routes( $namespace ) as $route => $handlers ) {
+		$path = blueworx_mcp_site_route_label( (string) $route );
+
+		if ( '/' === $path || ( '' !== $search && false === strpos( strtolower( $path ), $search ) ) ) {
+			continue;
+		}
+
+		$methods = array();
+
+		foreach ( (array) $handlers as $handler ) {
+			foreach ( array_keys( (array) ( $handler['methods'] ?? array() ) ) as $method ) {
+				$methods[ (string) $method ] = true;
+			}
+		}
+
+		foreach ( array_keys( $methods ) as $method ) {
+			if ( '' !== blueworx_mcp_site_blocked_reason( $method, $path ) ) {
+				continue;
+			}
+
+			$found[] = array(
+				'method' => $method,
+				'path'   => $path,
+			);
+		}
+	}
+
+	$total = count( $found );
+
+	return array(
+		'routes'    => array_slice( $found, 0, BLUEWORX_MCP_SITE_MAX_ROUTES ),
+		'total'     => $total,
+		'truncated' => $total > BLUEWORX_MCP_SITE_MAX_ROUTES,
+		'note'      => 'Call one with site_request, filling in each {placeholder}. Read a record with GET before changing it.',
+	);
+}
+
+/**
+ * Tool: call any route of the site as the connected administrator.
+ *
+ * @param array $args Tool arguments.
+ * @return array|WP_Error
+ */
+function blueworx_mcp_tool_site_request( $args ) {
+	$refused = blueworx_mcp_site_not_administrator();
+
+	if ( $refused ) {
+		return $refused;
+	}
+
+	$method = strtoupper( trim( (string) ( $args['method'] ?? '' ) ) );
+
+	if ( ! in_array( $method, blueworx_mcp_site_methods(), true ) ) {
+		return new WP_Error( 'invalid_method', 'Use one of ' . implode( ', ', blueworx_mcp_site_methods() ) . '.' );
+	}
+
+	$path = isset( $args['path'] ) && is_string( $args['path'] ) ? trim( $args['path'] ) : '';
+
+	if ( ! blueworx_mcp_site_plain_path( $path ) ) {
+		return new WP_Error( 'invalid_path', 'Give the route starting with "/", with any placeholder filled in and nothing after a "?", e.g. "/wp/v2/settings". list_site_routes shows them.' );
+	}
+
+	$closed = blueworx_mcp_site_blocked_reason( $method, $path );
+
+	if ( '' !== $closed ) {
+		return new WP_Error( 'blocked_route', $closed );
+	}
+
+	$query = $args['query'] ?? array();
+
+	if ( ! is_array( $query ) ) {
+		return new WP_Error( 'invalid_query', 'query must be an object of parameters.' );
+	}
+
+	$body = array_key_exists( 'body', $args ) ? $args['body'] : null;
+
+	if ( null !== $body && ! is_array( $body ) ) {
+		return new WP_Error( 'invalid_body', 'body must be a JSON object.' );
+	}
+
+	$answer = blueworx_mcp_site_dispatch( $method, $path, $query, $body );
+
+	if ( is_wp_error( $answer ) ) {
+		return $answer;
+	}
+
+	$data = blueworx_mcp_surecart_scrub( $answer['data'] );
+	$out  = array(
+		'method' => $method,
+		'path'   => $path,
+		'status' => $answer['status'],
+	);
+
+	foreach ( $answer['headers'] as $name => $value ) {
+		if ( 'x-wp-total' === strtolower( (string) $name ) ) {
+			$out['total'] = (int) $value;
+		} elseif ( 'x-wp-totalpages' === strtolower( (string) $name ) ) {
+			$out['total_pages'] = (int) $value;
+		}
+	}
+
+	$size = strlen( (string) wp_json_encode( $data ) );
+
+	if ( $size > BLUEWORX_MCP_SITE_MAX_ANSWER ) {
+		$out['data']      = null;
+		$out['truncated'] = true;
+		$out['note']      = 'The answer is too large to show (' . $size . ' bytes)' . ( 'GET' === $method ? '. Ask for less: a smaller per_page, a page number, or "_fields" to name the fields wanted.' : ', but the request went through.' );
+	} else {
+		$out['data'] = $data;
+	}
+
+	if ( 'GET' !== $method ) {
+		$out['_log'] = array( 'called', 'Site ' . $method . ' ' . $path );
+	}
+
+	return $out;
+}

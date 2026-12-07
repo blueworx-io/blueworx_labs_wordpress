@@ -1,0 +1,355 @@
+<?php
+/**
+ * Connect Claude: full access to the site's own routes (site_request).
+ *
+ * Drives list_site_routes and site_request against a stand-in for WordPress's
+ * REST layer, and the changelog's reading of what a site_request changed. Checks
+ * who may use them (administrators only), which routes are never callable, that
+ * secrets stay out of the answer, and what the changelog records.
+ * tests/mcp-site.spec.js drives the whole thing through a real connection.
+ *
+ * Run with: php tests/php/mcp-site-test.php
+ *
+ * @package BlueWorxLabs
+ */
+
+// The shared WordPress stand-ins.
+require __DIR__ . '/stubs.php';
+
+// phpcs:disable Squiz.Commenting.FunctionComment.Missing, Squiz.Commenting.ClassComment.Missing, Squiz.Commenting.VariableComment.Missing, Generic.Files.OneObjectStructurePerFile.MultipleFound -- Test stand-ins.
+
+function wp_strip_all_tags( $text ) {
+	return trim( strip_tags( (string) $text ) );
+}
+
+function blueworx_mcp_is_list( $value ) {
+	return array() === $value || array_keys( $value ) === range( 0, count( $value ) - 1 );
+}
+
+function blueworx_mcp_forge_route_blocked( $path ) {
+	return false;
+}
+
+$GLOBALS['admin']   = true;
+$GLOBALS['sent']    = array();
+$GLOBALS['answers'] = array();
+
+function current_user_can( $capability ) {
+	return $GLOBALS['admin'] && 'manage_options' === $capability;
+}
+
+class WP_REST_Request {
+	public $method;
+	public $route;
+	public $query   = array();
+	public $headers = array();
+	public $body    = null;
+
+	public function __construct( $method = 'GET', $route = '' ) {
+		$this->method = $method;
+		$this->route  = $route;
+	}
+
+	public function set_query_params( $params ) {
+		$this->query = $params;
+	}
+
+	public function set_header( $key, $value ) {
+		$this->headers[ $key ] = $value;
+	}
+
+	public function set_body( $body ) {
+		$this->body = $body;
+	}
+}
+
+class Fake_Response {
+	public $data;
+	public $status;
+	public $headers;
+
+	public function __construct( $data, $status = 200, $headers = array() ) {
+		$this->data    = $data;
+		$this->status  = $status;
+		$this->headers = $headers;
+	}
+
+	public function is_error() {
+		return $this->status >= 400;
+	}
+
+	public function get_data() {
+		return $this->data;
+	}
+
+	public function get_status() {
+		return $this->status;
+	}
+
+	public function get_headers() {
+		return $this->headers;
+	}
+}
+
+class Fake_Server {
+	public function get_namespaces() {
+		return array( 'wp/v2', 'surecart/v1', 'blueworx-forge/v1' );
+	}
+
+	public function get_routes( $namespace = '' ) {
+		$all = array(
+			'/'                                             => array( array( 'methods' => array( 'GET' => true ) ) ),
+			'/wp/v2/settings'                               => array( array( 'methods' => array( 'GET' => true, 'POST' => true, 'PUT' => true, 'PATCH' => true ) ) ),
+			'/wp/v2/plugins'                                => array( array( 'methods' => array( 'GET' => true, 'POST' => true ) ) ),
+			'/wp/v2/users/(?P<id>[\d]+)'                    => array( array( 'methods' => array( 'GET' => true, 'POST' => true ) ) ),
+			'/wp/v2/pages/(?P<id>[\d]+)'                    => array( array( 'methods' => array( 'GET' => true, 'DELETE' => true ) ) ),
+			'/batch/v1'                                     => array( array( 'methods' => array( 'POST' => true ) ) ),
+			'/surecart/v1/products'                         => array( array( 'methods' => array( 'GET' => true, 'POST' => true ) ) ),
+			'/surecart/v1/products/(?P<id>[^/]+)'           => array( array( 'methods' => array( 'GET' => true, 'PATCH' => true, 'DELETE' => true ) ) ),
+			'/surecart/v1/files/(?P<path>[\w-]+(?:/[\w-]+)*)/raw' => array( array( 'methods' => array( 'GET' => true ) ) ),
+			'/blueworx-forge/v1/people'                     => array( array( 'methods' => array( 'GET' => true ) ) ),
+		);
+
+		if ( '' === $namespace ) {
+			return $all;
+		}
+
+		return array_filter(
+			$all,
+			function ( $route ) use ( $namespace ) {
+				return 0 === strpos( $route, '/' . $namespace . '/' );
+			},
+			ARRAY_FILTER_USE_KEY
+		);
+	}
+}
+
+function rest_get_server() {
+	return new Fake_Server();
+}
+
+function rest_do_request( $request ) {
+	$GLOBALS['sent'][] = $request;
+	$key               = $request->method . ' ' . $request->route;
+
+	if ( isset( $GLOBALS['answers'][ $key ] ) ) {
+		return $GLOBALS['answers'][ $key ];
+	}
+
+	return new Fake_Response(
+		array(
+			'code'    => 'rest_no_route',
+			'message' => 'No route was found matching the URL and request method.',
+		),
+		404
+	);
+}
+
+function sent_writes() {
+	return array_values(
+		array_filter(
+			$GLOBALS['sent'],
+			function ( $request ) {
+				return 'GET' !== $request->method;
+			}
+		)
+	);
+}
+
+function error_of( $result ) {
+	return is_wp_error( $result ) ? $result->get_error_code() : 'no error';
+}
+
+require dirname( __DIR__, 2 ) . '/includes/mcp/surecart.php';
+require dirname( __DIR__, 2 ) . '/includes/mcp/site.php';
+require dirname( __DIR__, 2 ) . '/includes/mcp/changelog.php';
+
+$product = array(
+	'id'          => 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+	'name'        => 'Hoodie',
+	'archived'    => false,
+	'api_key'     => 'sk-live-123',
+	'nested'      => array(
+		'signing_secret' => 'shh',
+		'note'           => 'fine',
+	),
+);
+$path    = '/surecart/v1/products/' . $product['id'];
+
+// ---- Who may use it.
+$GLOBALS['admin'] = false;
+check( 'an editor cannot call a route', error_of( blueworx_mcp_tool_site_request( array( 'method' => 'GET', 'path' => '/wp/v2/settings' ) ) ), 'not_administrator' );
+check( 'an editor cannot list the routes', error_of( blueworx_mcp_tool_list_site_routes( array() ) ), 'not_administrator' );
+check( 'and nothing reached WordPress', $GLOBALS['sent'], array() );
+check( 'an editor gets no record read for the changelog either', blueworx_mcp_site_read( '/wp/v2/settings' ), null );
+$GLOBALS['admin'] = true;
+
+// ---- The tools are offered.
+$names = array_column( blueworx_mcp_site_tool_definitions(), 'name' );
+check( 'both tools are described', $names, array( 'list_site_routes', 'site_request' ) );
+check( 'and both have a handler', array_keys( blueworx_mcp_site_tool_handlers() ), $names );
+
+// ---- Paths.
+check( 'a route is a plain path', blueworx_mcp_site_plain_path( '/surecart/v1/products/abc-123' ), true );
+check( 'a query string is not', blueworx_mcp_site_plain_path( '/wp/v2/pages?x=1' ), false );
+check( 'climbing is not', blueworx_mcp_site_plain_path( '/wp/v2/../v1' ), false );
+check( 'a doubled slash is not', blueworx_mcp_site_plain_path( '/wp/v2//plugins' ), false );
+check( 'it must start with a slash', blueworx_mcp_site_plain_path( 'wp/v2/pages' ), false );
+check( 'empty is not', blueworx_mcp_site_plain_path( '' ), false );
+check( 'an encoded character is not', blueworx_mcp_site_plain_path( '/wp/v2/%70lugins' ), false );
+
+// ---- Closed routes.
+check( 'switching a plugin on is closed', '' !== blueworx_mcp_site_blocked_reason( 'PUT', '/wp/v2/plugins/akismet/akismet' ), true );
+check( 'installing one is closed', '' !== blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/plugins' ), true );
+check( 'reading the plugin list is open', blueworx_mcp_site_blocked_reason( 'GET', '/wp/v2/plugins' ), '' );
+check( 'case does not get round it', '' !== blueworx_mcp_site_blocked_reason( 'post', '/WP/V2/Plugins' ), true );
+check( 'nor a trailing slash', '' !== blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/plugins/' ), true );
+check( 'creating a user is closed', '' !== blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/users' ), true );
+check( 'changing yourself is closed', '' !== blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/users/me' ), true );
+check( 'reading users is open', blueworx_mcp_site_blocked_reason( 'GET', '/wp/v2/users' ), '' );
+check( 'themes are closed to writes', '' !== blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/themes/twentytwentyfive' ), true );
+check( 'application passwords are closed, even to read', '' !== blueworx_mcp_site_blocked_reason( 'GET', '/wp/v2/users/1/application-passwords' ), true );
+check( 'the batch route is closed', '' !== blueworx_mcp_site_blocked_reason( 'POST', '/batch/v1' ), true );
+check( 'the block directory is closed', '' !== blueworx_mcp_site_blocked_reason( 'GET', '/wp/v2/block-directory/search' ), true );
+check( 'Forge goes through forge_request', '' !== blueworx_mcp_site_blocked_reason( 'GET', '/blueworx-forge/v1/people' ), true );
+check( 'a longer name that only starts the same is open', blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/pluginsx' ), '' );
+check( 'the settings route is open', blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/settings' ), '' );
+check( 'SureCart is open', blueworx_mcp_site_blocked_reason( 'DELETE', $path ), '' );
+check( 'and pages', blueworx_mcp_site_blocked_reason( 'POST', '/wp/v2/pages/5' ), '' );
+
+// ---- Labels.
+check( 'a placeholder is named', blueworx_mcp_site_route_label( '/wp/v2/pages/(?P<id>[\d]+)' ), '/wp/v2/pages/{id}' );
+check( 'one with brackets inside is still one', blueworx_mcp_site_route_label( '/surecart/v1/files/(?P<path>[\w-]+(?:/[\w-]+)*)/raw' ), '/surecart/v1/files/{path}/raw' );
+check( 'a plain route is as it was', blueworx_mcp_site_route_label( '/wp/v2/settings' ), '/wp/v2/settings' );
+
+// ---- Listing.
+$groups = blueworx_mcp_tool_list_site_routes( array() );
+check( 'no arguments names the groups', array_column( $groups['namespaces'], 'namespace' ), array( 'wp/v2', 'surecart/v1', 'blueworx-forge/v1' ) );
+
+$listed = blueworx_mcp_tool_list_site_routes( array( 'namespace' => 'surecart/v1' ) );
+check(
+	'a group lists its routes and methods',
+	$listed['routes'],
+	array(
+		array( 'method' => 'GET', 'path' => '/surecart/v1/products' ),
+		array( 'method' => 'POST', 'path' => '/surecart/v1/products' ),
+		array( 'method' => 'GET', 'path' => '/surecart/v1/products/{id}' ),
+		array( 'method' => 'PATCH', 'path' => '/surecart/v1/products/{id}' ),
+		array( 'method' => 'DELETE', 'path' => '/surecart/v1/products/{id}' ),
+		array( 'method' => 'GET', 'path' => '/surecart/v1/files/{path}/raw' ),
+	)
+);
+
+$found = blueworx_mcp_tool_list_site_routes( array( 'search' => 'PLUGINS' ) );
+check( 'search finds a route whatever the case', array_column( $found['routes'], 'method' ), array( 'GET' ) );
+
+$found = blueworx_mcp_tool_list_site_routes( array( 'search' => 'users' ) );
+check( 'a user route lists only what is open', array_column( $found['routes'], 'method' ), array( 'GET' ) );
+
+$found = blueworx_mcp_tool_list_site_routes( array( 'namespace' => 'blueworx-forge/v1' ) );
+check( 'Forge routes are not listed here', $found['routes'], array() );
+
+$found = blueworx_mcp_tool_list_site_routes( array( 'search' => 'batch' ) );
+check( 'the batch route is not listed', $found['routes'], array() );
+
+// ---- Calling.
+$GLOBALS['answers'][ 'PATCH ' . $path ] = new Fake_Response( $product, 200 );
+$changed                                = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'patch',
+		'path'   => $path,
+		'body'   => array( 'name' => 'Hoodie 2' ),
+		'query'  => array( 'expand' => array( 'prices' ) ),
+	)
+);
+check( 'a SureCart change goes through', error_of( $changed ), 'no error' );
+check( 'as the method asked for', sent_writes()[0]->method, 'PATCH' );
+check( 'to that route', sent_writes()[0]->route, $path );
+check( 'with the body as JSON', json_decode( sent_writes()[0]->body, true ), array( 'name' => 'Hoodie 2' ) );
+check( 'and the JSON content type', sent_writes()[0]->headers['Content-Type'], 'application/json' );
+check( 'and the query', sent_writes()[0]->query, array( 'expand' => array( 'prices' ) ) );
+check( 'the answer carries the record', $changed['data']['name'], 'Hoodie' );
+check( 'without a key, however deep', array_key_exists( 'api_key', $changed['data'] ) || array_key_exists( 'signing_secret', $changed['data']['nested'] ), false );
+check( 'with what beside it is kept', $changed['data']['nested']['note'], 'fine' );
+check( 'a change says it was made', $changed['_log'], array( 'called', 'Site PATCH ' . $path ) );
+
+$GLOBALS['answers']['GET /wp/v2/settings'] = new Fake_Response( array( 'title' => 'My site' ), 200, array( 'X-WP-Total' => '7', 'X-WP-TotalPages' => '2' ) );
+$read                                      = blueworx_mcp_tool_site_request( array( 'method' => 'GET', 'path' => '/wp/v2/settings' ) );
+check( 'a read gives the settings', $read['data']['title'], 'My site' );
+check( 'and the totals', array( $read['total'], $read['total_pages'] ), array( 7, 2 ) );
+check( 'a read is not logged as a change', isset( $read['_log'] ), false );
+
+$GLOBALS['answers']['POST /wp/v2/settings'] = new Fake_Response( array( 'title' => 'New name' ), 200 );
+$set                                        = blueworx_mcp_tool_site_request( array( 'method' => 'POST', 'path' => '/wp/v2/settings', 'body' => array( 'title' => 'New name' ) ) );
+check( 'a site setting can be changed', $set['data']['title'], 'New name' );
+
+$before = count( $GLOBALS['sent'] );
+check( 'a closed route is refused', error_of( blueworx_mcp_tool_site_request( array( 'method' => 'POST', 'path' => '/wp/v2/plugins', 'body' => array( 'slug' => 'x' ) ) ) ), 'blocked_route' );
+check( 'so is a path with a query string', error_of( blueworx_mcp_tool_site_request( array( 'method' => 'GET', 'path' => '/wp/v2/pages?per_page=1' ) ) ), 'invalid_path' );
+check( 'an odd method', error_of( blueworx_mcp_tool_site_request( array( 'method' => 'TRACE', 'path' => '/wp/v2/pages' ) ) ), 'invalid_method' );
+check( 'a query that is not an object', error_of( blueworx_mcp_tool_site_request( array( 'method' => 'GET', 'path' => '/wp/v2/pages', 'query' => 'x' ) ) ), 'invalid_query' );
+check( 'a body that is not an object', error_of( blueworx_mcp_tool_site_request( array( 'method' => 'POST', 'path' => '/wp/v2/pages', 'body' => 'x' ) ) ), 'invalid_body' );
+check( 'and none of them reached WordPress', count( $GLOBALS['sent'] ), $before );
+
+$none = blueworx_mcp_tool_site_request( array( 'method' => 'GET', 'path' => '/wp/v2/nothing' ) );
+check( 'a route that is not there says so', error_of( $none ), 'rest_no_route' );
+check( 'and where to look', false !== strpos( $none->get_error_message(), 'list_site_routes' ), true );
+
+$GLOBALS['answers']['POST /wp/v2/pages'] = new Fake_Response(
+	array(
+		'code'    => 'rest_invalid_param',
+		'message' => 'Invalid parameter(s): status',
+		'data'    => array( 'params' => array( 'status' => 'Invalid parameter.' ) ),
+	),
+	400
+);
+$bad = blueworx_mcp_tool_site_request( array( 'method' => 'POST', 'path' => '/wp/v2/pages', 'body' => array( 'status' => 'x' ) ) );
+check( 'WordPress\'s own refusal comes back', error_of( $bad ), 'rest_invalid_param' );
+check( 'with the field it names', false !== strpos( $bad->get_error_message(), 'Invalid parameter.' ), true );
+
+$GLOBALS['answers']['GET /wp/v2/pages/9'] = new Fake_Response( array( 'content' => str_repeat( 'x', BLUEWORX_MCP_SITE_MAX_ANSWER + 10 ) ), 200 );
+$huge                                     = blueworx_mcp_tool_site_request( array( 'method' => 'GET', 'path' => '/wp/v2/pages/9' ) );
+check( 'a huge answer is held back and says so', array( $huge['data'], $huge['truncated'] ), array( null, true ) );
+
+// ---- The changelog.
+check( 'a read is not recorded', blueworx_mcp_changelog_tracks( 'site_request', array( 'method' => 'get' ) ), false );
+check( 'a write is recorded', blueworx_mcp_changelog_tracks( 'site_request', array( 'method' => 'PATCH' ) ), true );
+check( 'a call with no method is recorded, as a failure', blueworx_mcp_changelog_tracks( 'site_request', array() ), true );
+check( 'DELETE is a delete', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'DELETE', 'path' => $path ) ), 'delete' );
+check( 'PATCH is an edit', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'PATCH', 'path' => $path ) ), 'edit' );
+check( 'PUT is an edit', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'PUT', 'path' => $path ) ), 'edit' );
+check( 'POST to a collection is an add', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'POST', 'path' => '/surecart/v1/products' ) ), 'add' );
+check( 'POST to one record is an edit', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'POST', 'path' => '/wp/v2/pages/12' ) ), 'edit' );
+check( 'POST to a SureCart record is an edit', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'POST', 'path' => $path ) ), 'edit' );
+check( 'POST to the settings is an edit', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'POST', 'path' => '/wp/v2/settings' ) ), 'edit' );
+check( 'POST to a SureCart setup is an edit', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'POST', 'path' => '/surecart/v1/tax_protocol' ) ), 'edit' );
+check( 'POST to an action on a record is other', blueworx_mcp_changelog_kind( 'site_request', array( 'method' => 'POST', 'path' => $path . '/archive' ) ), 'other' );
+
+check( 'the target names the call', blueworx_mcp_changelog_target_from_args( 'site_request', array( 'method' => 'patch', 'path' => $path ) ), 'Site PATCH ' . $path );
+check( 'a refused path is not written down, whatever is in it', blueworx_mcp_changelog_target_from_args( 'site_request', array( 'method' => 'GET', 'path' => '/wp/v2/pages?key=sk-123' ) ), 'Site GET (path refused)' );
+
+// Before and after, read the way the tool reads.
+$GLOBALS['answers'][ 'GET ' . $path ] = new Fake_Response( $product, 200 );
+$args                                 = array( 'method' => 'PATCH', 'path' => $path, 'body' => array( 'name' => 'Hoodie 2' ) );
+check( 'before is the record as it stands', blueworx_mcp_changelog_snapshot( 'site_request', $args )['name'], 'Hoodie' );
+
+$GLOBALS['answers'][ 'GET ' . $path ] = new Fake_Response( array_merge( $product, array( 'name' => 'Hoodie 2' ) ), 200 );
+check( 'after is the record read again', blueworx_mcp_changelog_snapshot( 'site_request', $args, $changed )['name'], 'Hoodie 2' );
+check( 'and the same after a failed call, with no answer', blueworx_mcp_changelog_snapshot( 'site_request', $args, null, true )['name'], 'Hoodie 2' );
+
+$GLOBALS['answers']['GET /surecart/v1/products'] = new Fake_Response( array( array( 'id' => 'a' ), array( 'id' => 'b' ) ), 200 );
+$GLOBALS['answers']['POST /surecart/v1/products'] = new Fake_Response( array( 'id' => 'new-1', 'name' => 'New' ), 201 );
+$create                                           = array( 'method' => 'POST', 'path' => '/surecart/v1/products', 'body' => array( 'name' => 'New' ) );
+$made                                             = blueworx_mcp_tool_site_request( $create );
+check( 'a new record has no before (the collection is not it)', blueworx_mcp_changelog_snapshot( 'site_request', $create ), null );
+check( 'and its after is what the route made', blueworx_mcp_changelog_snapshot( 'site_request', $create, $made )['id'], 'new-1' );
+
+unset( $GLOBALS['answers'][ 'GET ' . $path ] );
+$GLOBALS['answers'][ 'DELETE ' . $path ] = new Fake_Response( array( 'id' => $product['id'], 'deleted' => true ), 200 );
+$gone                                    = blueworx_mcp_tool_site_request( array( 'method' => 'DELETE', 'path' => $path ) );
+check( 'a deleted record\'s after is what the route said', blueworx_mcp_changelog_snapshot( 'site_request', array( 'method' => 'DELETE', 'path' => $path ), $gone )['deleted'], true );
+
+check( 'a closed route is never read for the changelog', blueworx_mcp_changelog_snapshot( 'site_request', array( 'method' => 'POST', 'path' => '/wp/v2/users/1' ) ), null );
+check( 'nor a path that is not plain', blueworx_mcp_changelog_snapshot( 'site_request', array( 'method' => 'POST', 'path' => '/wp/v2/pages?x=1' ) ), null );
+
+finish();

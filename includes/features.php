@@ -93,7 +93,7 @@ function blueworx_get_feature_definitions() {
 		),
 		'mcp'                   => array(
 			'label'       => __( 'Connect Claude', 'blueworx-labs-wordpress' ),
-			'description' => __( 'Lets an administrator connect Claude to this site, so Claude can read and edit pages, posts and other content. Each connection is approved on this site and can be cut off at any time. Files, plugins, themes, settings and users stay out of reach.', 'blueworx-labs-wordpress' ),
+			'description' => __( 'Lets an administrator connect Claude to this site, so Claude can read and change pages, posts, other content, the site\'s settings, SureCart and the settings other plugins keep. Each connection is approved on this site and can be cut off at any time, and every change is recorded in the Claude changelog. Files, installing plugins and themes, and users stay out of reach.', 'blueworx-labs-wordpress' ),
 			'section'     => 'security',
 			'detail'      => 'mcp',
 			'default'     => '0',

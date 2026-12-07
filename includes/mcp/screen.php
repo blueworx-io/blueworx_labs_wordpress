@@ -91,8 +91,8 @@ function blueworx_render_mcp_page() {
 		array(
 			'title'   => __( 'Connect Claude', 'blueworx-labs-wordpress' ),
 			'lede'    => blueworx_mcp_forge_active()
-				? __( 'Lets Claude read and edit this site\'s content and anything in Forge for you, after an administrator approves it. It cannot touch files, plugins, themes, WordPress settings or users.', 'blueworx-labs-wordpress' )
-				: __( 'Lets Claude read and edit this site\'s content for you, after an administrator approves it. It cannot touch files, plugins, themes, settings or users.', 'blueworx-labs-wordpress' ),
+				? __( 'Lets Claude read and change this site for you (its content, settings, SureCart and any plugin\'s settings, and anything in Forge), after an administrator approves it. Every change is listed in the Claude changelog. It cannot upload files, install or change plugins and themes, or change users.', 'blueworx-labs-wordpress' )
+				: __( 'Lets Claude read and change this site for you (its content, settings, SureCart and any plugin\'s settings), after an administrator approves it. Every change is listed in the Claude changelog. It cannot upload files, install or change plugins and themes, or change users.', 'blueworx-labs-wordpress' ),
 			'actions' => blueworx_ds_badge(
 				$on ? __( 'On', 'blueworx-labs-wordpress' ) : __( 'Off', 'blueworx-labs-wordpress' ),
 				$on ? 'success' : 'neutral',
