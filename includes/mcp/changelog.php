@@ -209,6 +209,32 @@ function blueworx_mcp_changelog_redact( $data ) {
 }
 
 /**
+ * Cuts text to at most this many bytes without splitting a character.
+ *
+ * Written without mbstring, which not every host has.
+ *
+ * @param string $text  Text.
+ * @param int    $bytes Most bytes to keep.
+ * @return string
+ */
+function blueworx_mcp_changelog_cut( $text, $bytes ) {
+	$text = (string) $text;
+
+	if ( strlen( $text ) <= $bytes ) {
+		return $text;
+	}
+
+	$cut = substr( $text, 0, $bytes );
+
+	// A character is at most four bytes, so at most three are cut through.
+	for ( $i = 0; $i < 4 && '' !== $cut && 1 !== preg_match( '//u', $cut ); $i++ ) {
+		$cut = substr( $cut, 0, -1 );
+	}
+
+	return $cut;
+}
+
+/**
  * Turns a snapshot into text for the table, or null for none.
  *
  * @param mixed $data Snapshot.
@@ -229,7 +255,7 @@ function blueworx_mcp_changelog_encode( $data ) {
 		return wp_json_encode(
 			array(
 				'_shortened' => true,
-				'_start'     => mb_strcut( $json, 0, BLUEWORX_MCP_CHANGELOG_MAX_SNAPSHOT, 'UTF-8' ),
+				'_start'     => blueworx_mcp_changelog_cut( $json, BLUEWORX_MCP_CHANGELOG_MAX_SNAPSHOT ),
 			),
 			JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
 		);
@@ -271,35 +297,26 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null ) {
 			case 'update_task':
 				$id = null !== $result ? (string) ( $result['id'] ?? '' ) : (string) ( $args['id'] ?? '' );
 
-				if ( '' === $id || ! blueworx_mcp_forge_active() ) {
-					return null;
-				}
-
-				$task = blueworx_mcp_tool_forge_get_task( array( 'id' => $id ) );
-
-				return is_wp_error( $task ) ? null : $task;
+				// The task as Forge stores it, every field, the same view
+				// before and after.
+				return blueworx_mcp_changelog_forge_record( '' === $id ? '' : '/work-items/' . $id );
 
 			case 'forge_request':
-				$method = strtoupper( trim( (string) ( $args['method'] ?? '' ) ) );
-				$path   = trim( (string) ( $args['path'] ?? '' ) );
+				$record = blueworx_mcp_changelog_forge_record_path( $args );
 
-				if ( null !== $result ) {
-					return 'DELETE' === $method || ! isset( $result['data'] ) ? null : (array) $result['data'];
+				if ( '' !== $record ) {
+					// The record the write is about, read again the same way
+					// on both sides, so an unchanged field never looks removed.
+					return blueworx_mcp_changelog_forge_record( $record );
 				}
 
-				// Only a plain record address is read first; anything stranger
-				// is left to forge_request's own checks to refuse.
-				if ( ! in_array( $method, array( 'PUT', 'PATCH', 'DELETE' ), true )
-					|| 1 !== preg_match( '#^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$#', $path )
-					|| ! blueworx_mcp_forge_active()
-					|| blueworx_mcp_forge_route_blocked( $path )
-				) {
-					return null;
+				// A route that does not name a record (a new one is made): the
+				// answer is the record.
+				if ( null !== $result && isset( $result['data'] ) && is_array( $result['data'] ) ) {
+					return $result['data'];
 				}
 
-				$data = blueworx_mcp_forge_request( 'GET', $path );
-
-				return is_wp_error( $data ) ? null : (array) $data;
+				return null;
 		}
 	} catch ( Throwable $error ) {
 		return null;
@@ -316,6 +333,52 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null ) {
 }
 
 /**
+ * Finds the record a Forge write is about, from the path it was given.
+ *
+ * A path under a work item is about that work item, however deep it goes (a
+ * confirmation, an answer, a move). Any other record is the path itself, for a
+ * PUT, PATCH or DELETE. Only a plain path is accepted; anything stranger is
+ * left for forge_request's own checks to refuse.
+ *
+ * @param array $args forge_request arguments.
+ * @return string Path of the record, or an empty string.
+ */
+function blueworx_mcp_changelog_forge_record_path( $args ) {
+	$method = strtoupper( trim( (string) ( $args['method'] ?? '' ) ) );
+	$path   = trim( (string) ( $args['path'] ?? '' ) );
+
+	if ( 1 !== preg_match( '#^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$#', $path ) || blueworx_mcp_forge_route_blocked( $path ) ) {
+		return '';
+	}
+
+	if ( 1 === preg_match( '#^/work-items/([A-Za-z0-9_-]+)(/|$)#', $path, $found ) ) {
+		return '/work-items/' . $found[1];
+	}
+
+	return in_array( $method, array( 'PUT', 'PATCH', 'DELETE' ), true ) ? $path : '';
+}
+
+/**
+ * Reads one Forge record, or null if it cannot be read.
+ *
+ * @param string $path Path of the record, such as /work-items/wi_1.
+ * @return array|null The record as Forge gives it, with the item unwrapped.
+ */
+function blueworx_mcp_changelog_forge_record( $path ) {
+	if ( '' === $path || ! blueworx_mcp_forge_active() ) {
+		return null;
+	}
+
+	$data = blueworx_mcp_forge_request( 'GET', $path );
+
+	if ( is_wp_error( $data ) || ! is_array( $data ) ) {
+		return null;
+	}
+
+	return isset( $data['item'] ) && is_array( $data['item'] ) ? $data['item'] : $data;
+}
+
+/**
  * Says what a call was about, for a call that failed before it gave an answer.
  *
  * @param string $name Tool name.
@@ -326,7 +389,15 @@ function blueworx_mcp_changelog_target_from_args( $name, $args ) {
 	$parts = array();
 
 	if ( 'forge_request' === $name ) {
-		return trim( 'Forge ' . strtoupper( (string) ( $args['method'] ?? '' ) ) . ' ' . (string) ( $args['path'] ?? '' ) );
+		$path = trim( (string) ( $args['path'] ?? '' ) );
+
+		// A path Forge would refuse may carry anything, such as a key in a
+		// query string, so only a plain one is written down.
+		if ( 1 !== preg_match( '#^/[A-Za-z0-9_./-]+$#', $path ) ) {
+			$path = '(path refused)';
+		}
+
+		return 'Forge ' . strtoupper( preg_replace( '/[^A-Za-z]/', '', (string) ( $args['method'] ?? '' ) ) ) . ' ' . $path;
 	}
 
 	foreach ( array( 'type', 'taxonomy' ) as $key ) {
@@ -366,6 +437,12 @@ function blueworx_mcp_changelog_target_from_args( $name, $args ) {
 function blueworx_mcp_changelog_record( $row ) {
 	global $wpdb;
 
+	// A database problem here must never print into the tool's JSON answer, so
+	// the database's own error display is switched off for the write and put
+	// back as it was.
+	$suppressed = $wpdb->suppress_errors( true );
+	$showing    = $wpdb->hide_errors();
+
 	try {
 		blueworx_mcp_changelog_ensure_table();
 
@@ -379,21 +456,27 @@ function blueworx_mcp_changelog_record( $row ) {
 			array(
 				'created_at'  => gmdate( 'Y-m-d H:i:s' ),
 				'user_id'     => $user_id,
-				'user_name'   => $user ? (string) $user->display_name : '',
-				'session_id'  => (string) ( $grant['grant_id'] ?? '' ),
-				'client_name' => (string) ( $grant['client_name'] ?? '' ),
-				'tool'        => $tool,
+				'user_name'   => $user ? blueworx_mcp_changelog_cut( $user->display_name, 250 ) : '',
+				'session_id'  => blueworx_mcp_changelog_cut( $grant['grant_id'] ?? '', 40 ),
+				'client_name' => blueworx_mcp_changelog_cut( $grant['client_name'] ?? '', 200 ),
+				'tool'        => blueworx_mcp_changelog_cut( $tool, 60 ),
 				'kind'        => blueworx_mcp_changelog_kind( $tool, (array) $row['args'] ),
-				'action'      => (string) $row['action'],
-				'target'      => (string) $row['target'],
+				'action'      => blueworx_mcp_changelog_cut( $row['action'], 60 ),
+				'target'      => blueworx_mcp_changelog_cut( $row['target'], 2000 ),
 				'outcome'     => 'failed' === $row['outcome'] ? 'failed' : 'worked',
-				'message'     => (string) $row['message'],
+				'message'     => blueworx_mcp_changelog_cut( $row['message'], 2000 ),
 				'before_data' => blueworx_mcp_changelog_encode( $row['before'] ),
 				'after_data'  => blueworx_mcp_changelog_encode( $row['after'] ),
 			)
 		);
 	} catch ( Throwable $error ) {
-		return;
+		unset( $error );
+	}
+
+	$wpdb->suppress_errors( $suppressed );
+
+	if ( $showing ) {
+		$wpdb->show_errors();
 	}
 }
 
@@ -539,11 +622,12 @@ function blueworx_mcp_changelog_filter_choices() {
 		$first = strtotime( $session['first_at'] . ' UTC' );
 
 		$out['sessions'][ $session['session_id'] ] = sprintf(
-			/* translators: 1: app name, 2: person, 3: date and time the session first made a change. */
-			__( '%1$s · %2$s · from %3$s', 'blueworx-labs-wordpress' ),
+			/* translators: 1: app name, 2: person, 3: date and time the session first made a change, 4: short session ID. */
+			__( '%1$s · %2$s · from %3$s · %4$s', 'blueworx-labs-wordpress' ),
 			'' !== $session['client_name'] ? $session['client_name'] : __( 'Unknown app', 'blueworx-labs-wordpress' ),
 			'' !== $session['user_name'] ? $session['user_name'] : __( 'Unknown person', 'blueworx-labs-wordpress' ),
-			blueworx_mcp_format_time( $first )
+			blueworx_local_date( (int) $first, get_option( 'date_format' ) . ' ' . get_option( 'time_format' ) ),
+			substr( (string) $session['session_id'], 0, 6 )
 		);
 	}
 
@@ -740,8 +824,8 @@ function blueworx_mcp_changelog_render_row( $row ) {
 
 	echo '<tr data-testid="bw-mcp-changelog-row" data-outcome="' . esc_attr( $row['outcome'] ) . '" data-kind="' . esc_attr( $row['kind'] ) . '" data-session="' . esc_attr( $row['session_id'] ) . '">';
 
-	echo '<td><span class="bw-table__primary">' . esc_html( $time ? wp_date( 'j M H:i:s', $time ) : '—' ) . '</span>';
-	echo '<span class="bw-table__sub">' . esc_html( $time ? wp_date( 'Y', $time ) : '' ) . '</span></td>';
+	echo '<td><span class="bw-table__primary">' . esc_html( $time ? blueworx_local_date( $time, 'j M H:i:s' ) : '—' ) . '</span>';
+	echo '<span class="bw-table__sub">' . esc_html( $time ? blueworx_local_date( $time, 'Y' ) : '' ) . '</span></td>';
 
 	echo '<td><span class="bw-table__primary">' . esc_html( $name ) . '</span>';
 	echo '<span class="bw-table__sub">' . esc_html( ( '' !== $row['client_name'] ? $row['client_name'] : __( 'Unknown app', 'blueworx-labs-wordpress' ) ) . ' · ' . substr( (string) $row['session_id'], 0, 6 ) ) . '</span></td>';

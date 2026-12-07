@@ -561,7 +561,9 @@ function blueworx_mcp_call_tool( $name, $args, $grant ) {
 					'action'  => blueworx_mcp_changelog_tools()[ $name ][1],
 					'target'  => blueworx_mcp_changelog_target_from_args( $name, $args ),
 					'before'  => $before,
-					'after'   => null,
+					// A task update can save some fields and then be refused on
+					// the next, so what it holds now is written down too.
+					'after'   => 'update_task' === $name ? blueworx_mcp_changelog_snapshot( $name, $args ) : null,
 				)
 			);
 		}

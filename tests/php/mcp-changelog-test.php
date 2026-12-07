@@ -15,6 +15,12 @@
 // The shared WordPress stand-ins.
 require __DIR__ . '/stubs.php';
 
+// phpcs:disable Squiz.Commenting.FunctionComment.Missing -- Test stand-in for Forge's own list of routes it will not call; none are blocked here.
+function blueworx_mcp_forge_route_blocked( $path ) {
+	return false;
+}
+// phpcs:enable Squiz.Commenting.FunctionComment.Missing
+
 require dirname( __DIR__, 2 ) . '/includes/mcp/changelog.php';
 
 check( 'creating content is recorded', blueworx_mcp_changelog_tracks( 'create_content', array() ), true );
@@ -40,7 +46,10 @@ $redacted = blueworx_mcp_changelog_redact(
 		'body'  => array(
 			'api_key'  => 'sk-123',
 			'Password' => 'hunter2',
-			'nested'   => array( 'access_token' => 'abc', 'note' => 'fine' ),
+			'nested'   => array(
+				'access_token' => 'abc',
+				'note'         => 'fine',
+			),
 		),
 	)
 );
@@ -54,7 +63,7 @@ check( 'nothing stores as null', blueworx_mcp_changelog_encode( null ), null );
 check( 'a small record is stored whole', json_decode( blueworx_mcp_changelog_encode( array( 'a' => 1 ) ), true ), array( 'a' => 1 ) );
 $big = json_decode( blueworx_mcp_changelog_encode( array( 'content' => str_repeat( 'é', BLUEWORX_MCP_CHANGELOG_MAX_SNAPSHOT ) ) ), true );
 check( 'a very large record is shortened and says so', $big['_shortened'] ?? false, true );
-check( 'without cutting a letter in half', mb_check_encoding( $big['_start'], 'UTF-8' ), true );
+check( 'without cutting a letter in half', 1 === preg_match( '//u', $big['_start'] ), true );
 
 list( $old, $new ) = blueworx_mcp_changelog_changed_only(
 	array(
@@ -75,7 +84,84 @@ list( $old, $new ) = blueworx_mcp_changelog_changed_only( null, array( 'id' => 9
 check( 'a new item has no before', $old, null );
 check( 'and shows everything after', $new, array( 'id' => 9 ) );
 
-check( 'a failed content call says what it was about', blueworx_mcp_changelog_target_from_args( 'update_content', array( 'type' => 'page', 'id' => 12 ) ), 'page #12' );
-check( 'a failed Forge request says what it was about', blueworx_mcp_changelog_target_from_args( 'forge_request', array( 'method' => 'delete', 'path' => '/work-items/wi_1' ) ), 'Forge DELETE /work-items/wi_1' );
+check(
+	'a failed content call says what it was about',
+	blueworx_mcp_changelog_target_from_args(
+		'update_content',
+		array(
+			'type' => 'page',
+			'id'   => 12,
+		)
+	),
+	'page #12'
+);
+check(
+	'a failed Forge request says what it was about',
+	blueworx_mcp_changelog_target_from_args(
+		'forge_request',
+		array(
+			'method' => 'delete',
+			'path'   => '/work-items/wi_1',
+		)
+	),
+	'Forge DELETE /work-items/wi_1'
+);
+check(
+	'a refused Forge path is never written down, so a key pasted into it is not kept',
+	blueworx_mcp_changelog_target_from_args(
+		'forge_request',
+		array(
+			'method' => 'GET',
+			'path'   => '/work-items?api_key=sk-secret',
+		)
+	),
+	'Forge GET (path refused)'
+);
+
+check(
+	'a write under a work item is about that work item',
+	blueworx_mcp_changelog_forge_record_path(
+		array(
+			'method' => 'post',
+			'path'   => '/work-items/wi_9/confirm-client',
+		)
+	),
+	'/work-items/wi_9'
+);
+check(
+	'a PATCH of another record is about that record',
+	blueworx_mcp_changelog_forge_record_path(
+		array(
+			'method' => 'PATCH',
+			'path'   => '/people/p_1',
+		)
+	),
+	'/people/p_1'
+);
+check(
+	'a POST that makes something new has no record to read first',
+	blueworx_mcp_changelog_forge_record_path(
+		array(
+			'method' => 'POST',
+			'path'   => '/work-items',
+		)
+	),
+	''
+);
+check(
+	'a path with a query string is not read',
+	blueworx_mcp_changelog_forge_record_path(
+		array(
+			'method' => 'PATCH',
+			'path'   => '/people/p_1?x=1',
+		)
+	),
+	''
+);
+
+check( 'short text is left alone', blueworx_mcp_changelog_cut( 'abc', 10 ), 'abc' );
+check( 'long text is cut to the size', strlen( blueworx_mcp_changelog_cut( str_repeat( 'a', 50 ), 10 ) ), 10 );
+$cut = blueworx_mcp_changelog_cut( str_repeat( 'é', 10 ), 5 );
+check( 'text is never cut through a letter', array( 1 === preg_match( '//u', $cut ), strlen( $cut ) ), array( true, 4 ) );
 
 finish();
