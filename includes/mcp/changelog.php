@@ -305,24 +305,16 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null, $after =
 				$id = trim( null !== $result ? (string) ( $result['id'] ?? '' ) : (string) ( $args['id'] ?? '' ) );
 				$id = 1 === preg_match( '/^[A-Za-z0-9_-]+$/', $id ) ? $id : '';
 
-				// The task as Forge gives it, everything it reports, the same
-				// view before and after. What Forge reports is what it saved:
-				// nothing the caller merely asked for is copied in.
+				// The task as Forge reports it, the whole view (its gate answers
+				// too), the same on both sides. What Forge reports is what it
+				// saved: nothing the caller merely asked for is copied in.
 				$task = blueworx_mcp_changelog_forge_record( '' === $id ? '' : '/work-items/' . $id );
-
-				// A read that fails leaves nothing, never a part, so the fields
-				// do not look removed.
-				if ( null === $task ) {
-					return null;
-				}
 
 				// The names of the changes Forge confirmed, from the tool's own
 				// answer.
-				if ( null !== $result && 'update_task' === $name && ! empty( $result['changed'] ) && is_array( $result['changed'] ) ) {
-					$task['_saved'] = $result['changed'];
-				}
+				$saved = null !== $result && 'update_task' === $name && ! empty( $result['changed'] ) && is_array( $result['changed'] ) ? $result['changed'] : null;
 
-				return $task;
+				return blueworx_mcp_changelog_forge_after( $task, $saved );
 
 			case 'forge_request':
 				$record = blueworx_mcp_changelog_forge_record_path( $args );
@@ -330,21 +322,24 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null, $after =
 				if ( '' !== $record ) {
 					// The record the write is about, read again the same way
 					// on both sides, so an unchanged field never looks removed.
-					$data = blueworx_mcp_changelog_forge_record( $record );
-
-					if ( null === $data ) {
-						return null;
-					}
+					$data  = blueworx_mcp_changelog_forge_record( $record );
+					$saved = null;
 
 					// A write to something under the record (a comment, an
 					// answer) may not show in the record itself, so what Forge
 					// answered with is written down beside it. A write to the
 					// record itself is already in it.
 					if ( null !== $result && isset( $result['data'] ) && trim( (string) ( $args['path'] ?? '' ) ) !== $record ) {
-						$data['_saved'] = $result['data'];
+						$saved = $result['data'];
 					}
 
-					return $data;
+					// Not stored twice: an answer that is the very task just read
+					// (a status move returns it) adds nothing.
+					if ( is_array( $saved ) && is_array( $data ) && isset( $saved['item']['id'], $data['item']['id'] ) && $saved['item']['id'] === $data['item']['id'] ) {
+						$saved = null;
+					}
+
+					return blueworx_mcp_changelog_forge_after( $data, $saved );
 				}
 
 				// A route that does not name a record (a new one is made): the
@@ -415,10 +410,35 @@ function blueworx_mcp_changelog_forge_record_path( $args ) {
 }
 
 /**
+ * Builds the "after" for a Forge record, with what Forge confirmed it saved.
+ *
+ * When the record cannot be read again, what Forge confirmed is still kept, and
+ * the snapshot says the read failed, so the fields are not shown as removed.
+ *
+ * @param array|null $record The record as read, or null.
+ * @param mixed      $saved  What Forge confirmed it saved, or null.
+ * @return array|null
+ */
+function blueworx_mcp_changelog_forge_after( $record, $saved ) {
+	if ( null === $record ) {
+		return null === $saved ? null : array(
+			'_read_failed' => true,
+			'_saved'       => $saved,
+		);
+	}
+
+	if ( null !== $saved ) {
+		$record['_saved'] = $saved;
+	}
+
+	return $record;
+}
+
+/**
  * Reads one Forge record, or null if it cannot be read.
  *
  * @param string $path Path of the record, such as /work-items/wi_1.
- * @return array|null The record as Forge gives it, with the item unwrapped.
+ * @return array|null The record as Forge gives it, whole.
  */
 function blueworx_mcp_changelog_forge_record( $path ) {
 	if ( '' === $path || ! blueworx_mcp_forge_active() ) {
@@ -431,7 +451,7 @@ function blueworx_mcp_changelog_forge_record( $path ) {
 		return null;
 	}
 
-	return isset( $data['item'] ) && is_array( $data['item'] ) ? $data['item'] : $data;
+	return $data;
 }
 
 /**
@@ -547,6 +567,12 @@ function blueworx_mcp_changelog_record( $row ) {
  * @return array array( before, after ), each an array or null.
  */
 function blueworx_mcp_changelog_changed_only( $before, $after ) {
+	// An "after" that could not be read again says only what Forge confirmed;
+	// comparing it with the full "before" would show every field as removed.
+	if ( is_array( $after ) && ! empty( $after['_read_failed'] ) ) {
+		return array( null, $after );
+	}
+
 	if ( ! is_array( $before ) || ! is_array( $after ) ) {
 		return array( $before, $after );
 	}

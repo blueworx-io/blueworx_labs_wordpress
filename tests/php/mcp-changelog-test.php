@@ -188,6 +188,24 @@ check(
 	'Forge GET (path refused)'
 );
 
+$unread = blueworx_mcp_changelog_forge_after( null, array( 'comment' => 'Hi' ) );
+check( 'a record that could not be read says so', $unread['_read_failed'], true );
+check( 'and keeps what Forge confirmed', $unread['_saved'], array( 'comment' => 'Hi' ) );
+check( 'nothing read and nothing confirmed stays nothing', blueworx_mcp_changelog_forge_after( null, null ), null );
+check( 'a record read fine is not altered when nothing was confirmed', blueworx_mcp_changelog_forge_after( array( 'id' => 1 ), null ), array( 'id' => 1 ) );
+
+$beside = blueworx_mcp_changelog_forge_after( array( 'id' => 1 ), array( 'x' ) );
+check( 'what Forge confirmed sits beside the record', $beside['_saved'], array( 'x' ) );
+
+list( $old, $new ) = blueworx_mcp_changelog_changed_only(
+	array(
+		'id'    => 1,
+		'title' => 'A',
+	),
+	$unread
+);
+check( 'an unread after is not compared, so no field looks removed', array( $old, isset( $new['_saved'] ) ), array( null, true ) );
+
 check( 'short text is left alone', blueworx_mcp_changelog_cut( 'abc', 10 ), 'abc' );
 check( 'long text is cut to the size', strlen( blueworx_mcp_changelog_cut( str_repeat( 'a', 50 ), 10 ) ), 10 );
 $cut = blueworx_mcp_changelog_cut( str_repeat( 'é', 10 ), 5 );
