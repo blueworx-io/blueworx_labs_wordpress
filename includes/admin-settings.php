@@ -120,6 +120,16 @@ function blueworx_register_settings_page() {
 		'blueworx_render_mcp_page'
 	);
 
+	// Directly under Connect Claude, and gated the same way.
+	add_submenu_page(
+		blueworx_feature_enabled( 'mcp' ) ? 'blueworx-labs-wordpress' : null,
+		esc_html__( 'Claude changelog', 'blueworx-labs-wordpress' ),
+		esc_html__( 'Claude changelog', 'blueworx-labs-wordpress' ),
+		'manage_options',
+		'blueworx-mcp-changelog',
+		'blueworx_render_mcp_changelog_page'
+	);
+
 	// Registered under the BlueWorx menu while the function is on, and under no
 	// parent while it is off — the same treatment single sign-on gets, and for
 	// the same reason: the address keeps working so the screen can explain

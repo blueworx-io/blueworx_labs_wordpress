@@ -181,6 +181,8 @@ function blueworx_uninstall_site() {
 	delete_option( 'blueworx_mcp_last_used' );
 	delete_option( 'blueworx_mcp_revoked_at' );
 	delete_option( 'blueworx_mcp_log' );
+	delete_option( 'blueworx_mcp_changelog_schema' );
+	$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}blueworx_mcp_changelog" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.SchemaChange -- Uninstall; the table name is built from the prefix.
 
 	// Bot control: the three switches and their settings. The per-visitor counters
 	// are transients keyed by a hash of the address, so they cannot be listed;
