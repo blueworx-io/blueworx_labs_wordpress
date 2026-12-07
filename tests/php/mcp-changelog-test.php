@@ -160,6 +160,19 @@ check(
 );
 
 check( 'a plain path is accepted', blueworx_mcp_changelog_plain_path( '/work-items/wi_1' ), true );
+check( 'short path segments are fine', blueworx_mcp_changelog_plain_path( '/a/b/c1' ), true );
+check( 'a dotted name is not a climb', blueworx_mcp_changelog_plain_path( '/files/v1.2' ), true );
+check( 'a single dot segment is refused', blueworx_mcp_changelog_plain_path( '/work-items/./x' ), false );
+check(
+	'a short record path is still read',
+	blueworx_mcp_changelog_forge_record_path(
+		array(
+			'method' => 'PUT',
+			'path'   => '/x/y',
+		)
+	),
+	'/x/y'
+);
 check( 'a path with a query string is not', blueworx_mcp_changelog_plain_path( '/work-items?x=1' ), false );
 check( 'a path that climbs is not', blueworx_mcp_changelog_plain_path( '/work-items/../x' ), false );
 check( 'a path that spells the namespace again is not', blueworx_mcp_changelog_plain_path( '/blueworx-forge/v1/people' ), false );

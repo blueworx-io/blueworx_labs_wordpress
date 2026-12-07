@@ -42,7 +42,7 @@ const BLUEWORX_MCP_CHANGELOG_SCHEMA = '1';
 /**
  * The most bytes kept for one before or after snapshot.
  */
-const BLUEWORX_MCP_CHANGELOG_MAX_SNAPSHOT = 100000;
+const BLUEWORX_MCP_CHANGELOG_MAX_SNAPSHOT = 400000;
 
 /**
  * The changelog table's name, with this site's prefix.
@@ -305,15 +305,21 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null, $after =
 				$id = trim( null !== $result ? (string) ( $result['id'] ?? '' ) : (string) ( $args['id'] ?? '' ) );
 				$id = 1 === preg_match( '/^[A-Za-z0-9_-]+$/', $id ) ? $id : '';
 
-				// The task as Forge stores it, every field, the same view
-				// before and after.
+				// The task as Forge gives it, everything it reports, the same
+				// view before and after. What Forge reports is what it saved:
+				// nothing the caller merely asked for is copied in.
 				$task = blueworx_mcp_changelog_forge_record( '' === $id ? '' : '/work-items/' . $id );
 
-				// A comment or a gate answer is saved apart from the task's own
-				// fields, so what was asked for is written down beside it.
-				if ( $after && 'update_task' === $name ) {
-					$task             = (array) $task;
-					$task['_request'] = array_diff_key( $args, array( 'id' => true ) );
+				// A read that fails leaves nothing, never a part, so the fields
+				// do not look removed.
+				if ( null === $task ) {
+					return null;
+				}
+
+				// The names of the changes Forge confirmed, from the tool's own
+				// answer.
+				if ( null !== $result && 'update_task' === $name && ! empty( $result['changed'] ) && is_array( $result['changed'] ) ) {
+					$task['_saved'] = $result['changed'];
 				}
 
 				return $task;
@@ -326,15 +332,16 @@ function blueworx_mcp_changelog_snapshot( $name, $args, $result = null, $after =
 					// on both sides, so an unchanged field never looks removed.
 					$data = blueworx_mcp_changelog_forge_record( $record );
 
-					// What was sent (a comment, an answer) may not show in the
-					// record itself, so it is written down beside it.
-					if ( $after && 'GET' !== strtoupper( trim( (string) ( $args['method'] ?? '' ) ) ) ) {
-						$data             = (array) $data;
-						$data['_request'] = array(
-							'method' => strtoupper( trim( (string) ( $args['method'] ?? '' ) ) ),
-							'path'   => (string) ( $args['path'] ?? '' ),
-							'body'   => $args['body'] ?? null,
-						);
+					if ( null === $data ) {
+						return null;
+					}
+
+					// A write to something under the record (a comment, an
+					// answer) may not show in the record itself, so what Forge
+					// answered with is written down beside it. A write to the
+					// record itself is already in it.
+					if ( null !== $result && isset( $result['data'] ) && trim( (string) ( $args['path'] ?? '' ) ) !== $record ) {
+						$data['_saved'] = $result['data'];
 					}
 
 					return $data;
@@ -377,7 +384,7 @@ function blueworx_mcp_changelog_plain_path( $path ) {
 	return '' !== $path
 		&& '/' === $path[0]
 		&& 1 === preg_match( '#^[A-Za-z0-9_./-]+$#', $path )
-		&& 1 !== preg_match( '#(^|/)..?(/|$)#', $path )
+		&& 1 !== preg_match( '#(^|/)\.\.?(/|$)#', $path )
 		&& 0 !== strpos( $path, '/' . strtok( $namespace, '/' ) . '/' );
 }
 
