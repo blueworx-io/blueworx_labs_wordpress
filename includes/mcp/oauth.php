@@ -1158,6 +1158,8 @@ function blueworx_mcp_exchange_code( $client, $code, $redirect_uri, $verifier ) 
 		'client_name' => $client['client_name'],
 		'user_id'     => (int) $stored['user_id'],
 		'created'     => time(),
+		// Set only by the approval screen that says site-wide changes are part of it.
+		'site_access' => ! empty( $stored['site_access'] ),
 	);
 
 	$response = blueworx_mcp_mint_tokens( $grant_id, $grant );
@@ -1397,6 +1399,7 @@ function blueworx_mcp_handle_authorize( $method ) {
 			'redirect_uri'   => $params['redirect_uri'],
 			'code_challenge' => $params['code_challenge'],
 			'user_id'        => get_current_user_id(),
+			'site_access'    => true,
 			'issued'         => time(),
 			'expires'        => time() + BLUEWORX_MCP_CODE_TTL,
 		),
@@ -1503,8 +1506,9 @@ function blueworx_mcp_render_consent( $client, $params ) {
 		<li><?php esc_html_e( 'Read your pages, posts and other content, including drafts', 'blueworx-labs-wordpress' ); ?></li>
 		<li><?php esc_html_e( 'Create and edit content, and move it to the bin', 'blueworx-labs-wordpress' ); ?></li>
 		<li><?php esc_html_e( 'Create categories and tags', 'blueworx-labs-wordpress' ); ?></li>
+		<li><?php esc_html_e( 'Change this site\'s settings, SureCart (products, prices and the rest of the shop) and the settings other plugins keep', 'blueworx-labs-wordpress' ); ?></li>
 	</ul>
-	<p><?php esc_html_e( 'It cannot upload or delete files, change plugins, themes or settings, or manage users.', 'blueworx-labs-wordpress' ); ?></p>
+	<p><?php esc_html_e( 'Every change is recorded in the Claude changelog. It cannot upload files, install, switch on or delete plugins or themes, or manage users.', 'blueworx-labs-wordpress' ); ?></p>
 	<p>
 		<?php
 		printf(

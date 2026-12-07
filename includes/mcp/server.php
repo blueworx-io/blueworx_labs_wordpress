@@ -172,8 +172,8 @@ function blueworx_mcp_handle_message( $message, $grant ) {
 						'title'   => get_bloginfo( 'name' ),
 						'version' => defined( 'BLUEWORX_LABS_VERSION' ) ? BLUEWORX_LABS_VERSION : '0',
 					),
-					'instructions'    => 'Tools for reading and editing the content of the WordPress site at ' . home_url() . '. New content is created as a draft unless you are asked to publish it. Files cannot be uploaded. Everything else the site can do (its settings, SureCart, and the settings other plugins keep) is reached with site_request, which calls any route of the site as the administrator who connected Claude; list_site_routes shows them. Plugins, themes and users cannot be installed, switched or changed. Pages marked built_with_elementor keep their layout outside the content field, so editing content will not change what visitors see on them.'
-						. ( blueworx_mcp_surecart_active() ? ' The site also runs SureCart, its shop: get_store_settings, list_store_records, get_store_record and get_store_sales read products, prices, orders, subscriptions, customers, settings, the store\'s look and sales. These four only read. To change the shop (products, prices, coupons, settings and the rest), use site_request on SureCart\'s own routes under /surecart/v1 (list_site_routes with the namespace "surecart/v1" shows them), and read a record first. The content tools will not change SureCart\'s own product, collection and form records or its checkout, shop and account pages; use site_request for those.': '' )
+					'instructions'    => 'Tools for reading and editing the content of the WordPress site at ' . home_url() . '. New content is created as a draft unless you are asked to publish it. Files cannot be uploaded.' . ( blueworx_mcp_grant_site_access( $grant ) ? ' Everything else the site can do (its settings, SureCart, and the settings other plugins keep) is reached with site_request, which calls any route of the site as the administrator who connected Claude; list_site_routes shows them. Plugins, themes and users cannot be installed, switched or changed.' : '' ) . ' Pages marked built_with_elementor keep their layout outside the content field, so editing content will not change what visitors see on them.'
+						. ( blueworx_mcp_surecart_active() ? ' The site also runs SureCart, its shop: get_store_settings, list_store_records, get_store_record and get_store_sales read products, prices, orders, subscriptions, customers, settings, the store\'s look and sales. These four only read.' . ( blueworx_mcp_grant_site_access( $grant ) ? ' To change the shop (products, prices, coupons, settings and the rest), use site_request on SureCart\'s own routes under /surecart/v1 (list_site_routes with the namespace "surecart/v1" shows them), and read a record first. The content tools will not change SureCart\'s own product, collection and form records or its checkout, shop and account pages; use site_request for those.' : ' This connection cannot change the shop: say which SureCart screen to open (most records have an admin_link) and what to change there, or ask an administrator to disconnect and connect Claude again to allow it.' ) : '' )
 						. ( blueworx_mcp_forge_active() ? ' The site also runs Forge, a project tracker: the *_project and *_task tools read and change its projects and tasks, get_team_capacity shows who has room week by week, and get_site_info lists its sites, people and statuses. Everything else in Forge is reached with forge_request, which calls any Forge route as the administrator who connected Claude; list_forge_routes shows them.' : '' ),
 				)
 			);
@@ -182,7 +182,7 @@ function blueworx_mcp_handle_message( $message, $grant ) {
 			return blueworx_mcp_rpc_result( $id, new stdClass() );
 
 		case 'tools/list':
-			return blueworx_mcp_rpc_result( $id, array( 'tools' => blueworx_mcp_tool_definitions() ) );
+			return blueworx_mcp_rpc_result( $id, array( 'tools' => blueworx_mcp_site_tools_for_grant( blueworx_mcp_tool_definitions(), $grant ) ) );
 
 		case 'tools/call':
 			$name = isset( $params['name'] ) ? (string) $params['name'] : '';
@@ -547,6 +547,20 @@ function blueworx_mcp_tool_handlers() {
  * @return array tools/call result.
  */
 function blueworx_mcp_call_tool( $name, $args, $grant ) {
+	$not_approved = blueworx_mcp_site_grant_refusal( $name, $grant );
+
+	if ( $not_approved ) {
+		return array(
+			'content' => array(
+				array(
+					'type' => 'text',
+					'text' => $not_approved->get_error_message(),
+				),
+			),
+			'isError' => true,
+		);
+	}
+
 	$tracked = blueworx_mcp_changelog_tracks( $name, $args );
 	$before  = $tracked ? blueworx_mcp_changelog_snapshot( $name, $args ) : null;
 	$result  = call_user_func( blueworx_mcp_tool_handlers()[ $name ], $args );

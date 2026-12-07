@@ -104,7 +104,11 @@ test.describe('Connect Claude: full access to the site', () => {
     let originalTitle = null;
 
     try {
+      // The approval screen says what is being allowed.
       token = await connect(page, request, `Site session ${stamp}`);
+      await page.goto(CONNECT);
+      await expect(page.locator('[data-testid="bw-mcp-grants"]')).toBeVisible();
+      await expect(page.locator('[data-testid="bw-mcp-content-only"]')).toHaveCount(0);
 
       const tools = (await (await request.post(MCP, {
         headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' },
@@ -145,6 +149,8 @@ test.describe('Connect Claude: full access to the site', () => {
       expect(refused.content[0].text).toContain('plugins');
       const users = await callTool(request, token, 'site_request', { method: 'POST', path: '/wp/v2/users', body: { username: `x${stamp}`, email: `x${stamp}@example.test`, password: 'Aa1!aaaaaaaaaa' } });
       expect(users.isError).toBe(true);
+      const media = await callTool(request, token, 'site_request', { method: 'POST', path: '/wp/v2/media', body: { source_url: 'https://example.test/a.jpg' } });
+      expect(media.isError).toBe(true);
       const batch = await callTool(request, token, 'site_request', { method: 'POST', path: '/batch/v1', body: { requests: [{ path: '/wp/v2/users' }] } });
       expect(batch.isError).toBe(true);
       const query = await callTool(request, token, 'site_request', { method: 'GET', path: '/wp/v2/pages?per_page=1' });

@@ -208,7 +208,13 @@ function blueworx_render_mcp_page() {
 					__( 'Connected %s', 'blueworx-labs-wordpress' ),
 					blueworx_mcp_format_time( $grant['created'] )
 				)
-			) . '</span></td>';
+			) . '</span>';
+
+			if ( ! blueworx_mcp_grant_site_access( $grant ) ) {
+				echo '<span class="bw-table__sub" data-testid="bw-mcp-content-only">' . esc_html__( 'Content only. Disconnect and connect again to allow changes to settings and SureCart.', 'blueworx-labs-wordpress' ) . '</span>';
+			}
+
+			echo '</td>';
 			echo '<td>' . esc_html( blueworx_mcp_user_name( $grant['user_id'] ) ) . '</td>';
 			echo '<td>' . esc_html( blueworx_mcp_format_time( $used[ $grant_id ] ?? 0 ) ) . '</td>';
 			echo '<td><form method="post" action="' . $action . '">' . $nonce; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.

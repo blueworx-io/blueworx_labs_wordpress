@@ -52,6 +52,57 @@ function blueworx_mcp_site_methods() {
 }
 
 /**
+ * Whether a connection was approved with site-wide access.
+ *
+ * The approval screen says so, and Allow stores it on the connection. A
+ * connection approved before that screen said so keeps what it was approved for
+ * (content only) until the administrator connects again.
+ *
+ * @param array $grant The connection.
+ * @return bool
+ */
+function blueworx_mcp_grant_site_access( $grant ) {
+	return ! empty( $grant['site_access'] );
+}
+
+/**
+ * Takes the site tools out of a list of tools, for a connection without site access.
+ *
+ * @param array $tools Tool definitions.
+ * @param array $grant The connection.
+ * @return array
+ */
+function blueworx_mcp_site_tools_for_grant( $tools, $grant ) {
+	if ( blueworx_mcp_grant_site_access( $grant ) ) {
+		return $tools;
+	}
+
+	return array_values(
+		array_filter(
+			$tools,
+			function ( $tool ) {
+				return ! isset( blueworx_mcp_site_tool_handlers()[ $tool['name'] ] );
+			}
+		)
+	);
+}
+
+/**
+ * The refusal for a site tool called on a connection without site access, or null.
+ *
+ * @param string $name  Tool name.
+ * @param array  $grant The connection.
+ * @return WP_Error|null
+ */
+function blueworx_mcp_site_grant_refusal( $name, $grant ) {
+	if ( ! isset( blueworx_mcp_site_tool_handlers()[ $name ] ) || blueworx_mcp_grant_site_access( $grant ) ) {
+		return null;
+	}
+
+	return new WP_Error( 'site_access_not_approved', 'This connection was approved for content only. An administrator can disconnect it on the Connect Claude screen and connect again to allow changes to the settings of the site, SureCart and other plugins.' );
+}
+
+/**
  * The refusal for anyone who is not an administrator, or null for one who is.
  *
  * @return WP_Error|null
@@ -68,18 +119,24 @@ function blueworx_mcp_site_not_administrator() {
  * Whether a path is one site_request would take, by its shape alone.
  *
  * Starts with "/", holds only the characters WordPress's routes use, and does
- * not climb with "..", repeat a slash or carry a query string.
+ * not climb with "..", repeat a slash (except in a block template's own id) or
+ * carry a query string.
  *
  * @param mixed $path Path.
  * @return bool
  */
 function blueworx_mcp_site_plain_path( $path ) {
-	return is_string( $path )
-		&& '' !== $path
-		&& '/' === $path[0]
-		&& 1 === preg_match( '#^[A-Za-z0-9_./-]+$#', $path )
-		&& 1 !== preg_match( '#(^|/)\.\.?(/|$)#', $path )
-		&& false === strpos( $path, '//' );
+	if ( ! is_string( $path ) || '' === $path || '/' !== $path[0] || 1 !== preg_match( '#^[A-Za-z0-9_./-]+$#', $path ) || 1 === preg_match( '#(^|/)\.\.?(/|$)#', $path ) ) {
+		return false;
+	}
+
+	// WordPress names a block template "theme//slug", so one doubled slash is
+	// taken in those routes, and nowhere else.
+	if ( 1 === preg_match( '#^/wp/v2/(templates|template-parts)/[A-Za-z0-9_.-]+//[A-Za-z0-9_.-]+#', $path ) ) {
+		$path = preg_replace( '#//#', '/', $path, 1 );
+	}
+
+	return false === strpos( $path, '//' );
 }
 
 /**
@@ -117,6 +174,13 @@ function blueworx_mcp_site_blocked_reason( $method, $path ) {
 
 	if ( false !== strpos( $path, '/application-passwords' ) ) {
 		return 'Application passwords cannot be made or changed by Claude.';
+	}
+
+	// Files stay out of reach: nothing is added to the media library (an upload,
+	// an import from an address, an edited copy). A single item's details can
+	// still be read and edited.
+	if ( 'GET' !== $method && ( '/wp/v2/media' === $path || 0 === strpos( $path, '/wp/v2/media/' ) ) && 1 !== preg_match( '#^/wp/v2/media/\d+$#', $path ) ) {
+		return 'Adding files to the media library is not offered to Claude.';
 	}
 
 	foreach ( blueworx_mcp_site_blocked_routes() as $blocked ) {
@@ -257,11 +321,88 @@ function blueworx_mcp_site_tool_handlers() {
 }
 
 /**
+ * Stops a request that WordPress ends with wp_die(), and says so.
+ *
+ * Some guards (a page a plugin built cannot be deleted) end the whole request
+ * rather than return an error, which would leave Claude with no answer and the
+ * changelog with no record. While a site_request runs, wp_die() throws instead,
+ * and the caller turns that into an ordinary refusal.
+ *
+ * @param string|WP_Error $message The message wp_die() was given.
+ * @return void
+ * @throws RuntimeException Always.
+ */
+function blueworx_mcp_site_die_handler( $message ) {
+	$text = is_wp_error( $message ) ? $message->get_error_message() : (string) $message;
+
+	throw new RuntimeException( substr( trim( wp_strip_all_tags( $text ) ), 0, 300 ) ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Caught in blueworx_mcp_site_dispatch() and returned as plain text, never printed.
+}
+
+/**
+ * Asks wp_die() to throw while a call runs, or puts it back.
+ *
+ * @param bool $on True to take over, false to put wp_die() back.
+ * @return void
+ */
+function blueworx_mcp_site_catch_die( $on ) {
+	$hooks = array( 'wp_die_handler', 'wp_die_ajax_handler', 'wp_die_json_handler', 'wp_die_jsonp_handler', 'wp_die_xmlrpc_handler', 'wp_die_xml_handler' );
+
+	foreach ( $hooks as $hook ) {
+		if ( $on ) {
+			add_filter( $hook, 'blueworx_mcp_site_die_callback', 9999 );
+		} else {
+			remove_filter( $hook, 'blueworx_mcp_site_die_callback', 9999 );
+		}
+	}
+}
+
+/**
+ * The filter that swaps wp_die()'s handler for the throwing one.
+ *
+ * @return string Handler name.
+ */
+function blueworx_mcp_site_die_callback() {
+	return 'blueworx_mcp_site_die_handler';
+}
+
+/**
+ * Names the placeholders a path fills in, as WordPress will read them.
+ *
+ * "/wp/v2/pages/12" fills in "id". WordPress lets a value in the query or body
+ * take the place of one from the path, so the same names must not be sent
+ * there, or the call would change one record while the changelog named another.
+ *
+ * @param string $path Path.
+ * @return string[] Lower-case placeholder names.
+ */
+function blueworx_mcp_site_path_params( $path ) {
+	$names = array();
+
+	foreach ( array_keys( rest_get_server()->get_routes() ) as $route ) {
+		$matches = array();
+
+		if ( 1 === @preg_match( '@^' . $route . '$@i', $path, $matches ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- a plugin's route pattern may not be valid; it then simply does not match.
+			foreach ( array_keys( $matches ) as $key ) {
+				if ( is_string( $key ) ) {
+					$names[] = strtolower( $key );
+				}
+			}
+		}
+	}
+
+	return array_values( array_unique( $names ) );
+}
+
+/**
  * Runs one request through WordPress's own REST layer, as the current user.
  *
- * Unlike blueworx_mcp_rest(), the answer is round-tripped through JSON so a
- * route that hands back model objects (SureCart does) gives the plain arrays an
- * HTTP caller would see, and the error's code and details are kept.
+ * The answer goes through the same steps as one sent over HTTP (the
+ * rest_post_dispatch filters, so "_fields" works, and "_embed"), then is
+ * round-tripped through JSON so a route that hands back model objects
+ * (SureCart does) gives the plain arrays an HTTP caller would see. A refusal
+ * keeps its code, and its message only where WordPress itself wrote it: a
+ * plugin's own message could hold anything, so for those the code, the status
+ * and the names of the fields it refused are given.
  *
  * @param string     $method HTTP method.
  * @param string     $path   Path.
@@ -281,22 +422,60 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 		$request->set_body( wp_json_encode( $body ) );
 	}
 
-	$response = rest_do_request( $request );
-	$data     = json_decode( (string) wp_json_encode( $response->get_data() ), true );
+	blueworx_mcp_site_catch_die( true );
+
+	try {
+		$response = rest_do_request( $request );
+		$response = apply_filters( 'rest_post_dispatch', rest_ensure_response( $response ), rest_get_server(), $request ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
+		$data     = $response->get_data();
+
+		if ( ! $response->is_error() && is_array( $data ) ) {
+			try {
+				$embed = isset( $query['_embed'] ) ? rest_parse_embed_param( $query['_embed'] ) : false;
+				$data  = rest_get_server()->response_to_data( $response, $embed );
+
+				// The links are noise unless they were asked for.
+				if ( ! $embed && is_array( $data ) ) {
+					unset( $data['_links'] );
+				}
+			} catch ( Throwable $error ) {
+				$data = $response->get_data();
+			}
+		}
+	} catch ( RuntimeException $stopped ) {
+		return new WP_Error( 'request_stopped', 'WordPress stopped this: ' . $stopped->getMessage() );
+	} finally {
+		blueworx_mcp_site_catch_die( false );
+	}
+
+	$data = json_decode( (string) wp_json_encode( $data ), true );
 
 	if ( $response->is_error() ) {
-		$code    = is_array( $data ) && isset( $data['code'] ) ? (string) $data['code'] : 'request_failed';
-		$message = is_array( $data ) && isset( $data['message'] ) ? wp_strip_all_tags( (string) $data['message'] ) : '';
+		$code   = is_array( $data ) && isset( $data['code'] ) ? (string) $data['code'] : 'request_failed';
+		$status = (int) $response->get_status();
 
 		if ( 'rest_no_route' === $code ) {
 			return new WP_Error( $code, 'No route answers ' . $method . ' ' . $path . '. list_site_routes shows the routes and the methods each takes.' );
 		}
 
-		$message = '' === $message ? 'The site refused that.' : $message;
+		$fields = is_array( $data ) && ! empty( $data['data']['params'] ) && is_array( $data['data']['params'] ) ? $data['data']['params'] : array();
 
-		// A refused field says which one, so say so.
-		if ( is_array( $data ) && ! empty( $data['data']['params'] ) && is_array( $data['data']['params'] ) ) {
-			$message .= ' ' . wp_json_encode( blueworx_mcp_surecart_scrub( $data['data']['params'] ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		if ( 0 === strpos( $code, 'rest_' ) ) {
+			// WordPress's own wording.
+			$message = is_array( $data ) && isset( $data['message'] ) ? wp_strip_all_tags( (string) $data['message'] ) : '';
+			$message = '' === $message ? 'The site refused that.' : $message;
+
+			if ( ! empty( $fields ) ) {
+				$message .= ' ' . wp_json_encode( blueworx_mcp_surecart_scrub( $fields ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+			}
+
+			return new WP_Error( $code, $message );
+		}
+
+		$message = 'The route refused that (' . preg_replace( '/[^A-Za-z0-9_.-]/', '', $code ) . ', HTTP ' . $status . ').';
+
+		if ( ! empty( $fields ) ) {
+			$message .= ' Fields it did not accept: ' . implode( ', ', array_map( 'strval', array_keys( $fields ) ) ) . '.';
 		}
 
 		return new WP_Error( $code, $message );
@@ -451,6 +630,14 @@ function blueworx_mcp_tool_site_request( $args ) {
 
 	if ( null !== $body && ! is_array( $body ) ) {
 		return new WP_Error( 'invalid_body', 'body must be a JSON object.' );
+	}
+
+	// WordPress lets a value in the query or body take the place of one from the
+	// path, which would change one record while the changelog named another.
+	$taken = array_intersect( blueworx_mcp_site_path_params( $path ), array_map( 'strtolower', array_map( 'strval', array_merge( array_keys( $query ), is_array( $body ) ? array_keys( $body ) : array() ) ) ) );
+
+	if ( ! empty( $taken ) ) {
+		return new WP_Error( 'conflicting_parameter', 'The path already gives "' . implode( '", "', $taken ) . '", so it cannot be sent in the query or body too. Put it in the path only.' );
 	}
 
 	$answer = blueworx_mcp_site_dispatch( $method, $path, $query, $body );

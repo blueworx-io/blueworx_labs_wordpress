@@ -11,7 +11,7 @@ on the site" below), change the site's settings, SureCart's products, prices
 and other store records, and the settings other plugins keep. Where Forge is
 installed, it can also work with Forge projects and tasks (see below).
 
-Claude **cannot**: upload files, install, switch on or delete plugins or
+Claude **cannot**: add files to the media library, install, switch on or delete plugins or
 themes, or create or change users or application passwords. Only an
 administrator can use any of it.
 
@@ -107,7 +107,9 @@ connection:
   before changing it.
 
 The tools check on every call that the person is an administrator, and anyone
-else is refused. Anything that looks like a key, token or password is left out
+else is refused. The approval screen says site-wide changes are part of what
+you allow. A connection made before that screen said so stays content only (the
+Connect Claude screen marks it) until you disconnect it and connect again. Anything that looks like a key, token or password is left out
 of what Claude sees. These routes are never callable, because they would hand
 over the site rather than change it: installing, switching on or deleting
 plugins and themes, creating or changing users, application passwords, the
