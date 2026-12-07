@@ -130,9 +130,19 @@ function blueworx_mcp_site_plain_path( $path ) {
 		return false;
 	}
 
-	// A theme's folder may have a space in its name, which WordPress accepts in
-	// a block template's id and nowhere else.
-	$check = 1 === preg_match( '#^/wp/v2/(templates|template-parts)/#', $path ) ? str_replace( ' ', '_', $path ) : $path;
+	// A theme's folder may have a space or an accented letter in its name, which
+	// WordPress accepts in a block template's id and nowhere else.
+	$check = $path;
+
+	if ( 1 === preg_match( '#^(/wp/v2/(?:templates|template-parts)/)(.*)$#s', $path, $parts ) ) {
+		$id = preg_replace( '/[\p{L}\p{N} ]/u', '_', $parts[2] );
+
+		if ( ! is_string( $id ) ) {
+			return false;
+		}
+
+		$check = $parts[1] . $id;
+	}
 
 	if ( 1 !== preg_match( '#^[A-Za-z0-9_./-]+$#', $check ) || 1 === preg_match( '#(^|/)\.\.?(/|$)#', $check ) ) {
 		return false;
@@ -346,7 +356,25 @@ function blueworx_mcp_site_tool_handlers() {
 function blueworx_mcp_site_die_handler( $message ) {
 	unset( $message );
 
+	blueworx_mcp_site_stopped( true );
+
 	throw new RuntimeException( 'wp_die' );
+}
+
+/**
+ * Remembers that a guard ended the request with wp_die() during this call.
+ *
+ * @param bool|null $set True when it happens, false to start afresh, null to ask.
+ * @return bool
+ */
+function blueworx_mcp_site_stopped( $set = null ) {
+	static $stopped = false;
+
+	if ( null !== $set ) {
+		$stopped = $set;
+	}
+
+	return $stopped;
 }
 
 /**
@@ -435,6 +463,7 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 		$request->set_body( wp_json_encode( $body ) );
 	}
 
+	blueworx_mcp_site_stopped( false );
 	blueworx_mcp_site_catch_die( true );
 
 	try {
@@ -445,48 +474,49 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 
 		// Plain arrays first, so the filters below never meet a model object.
 		$data = json_decode( (string) wp_json_encode( $response->get_data() ), true );
+		$response->set_data( $data );
 
-		if ( ! $failed ) {
-			$response->set_data( $data );
+		try {
+			// The steps WordPress takes before it answers over HTTP, for an
+			// error as much as an answer, so "_fields" works and a site's own
+			// filters apply, whatever the shape of the answer.
+			$server   = rest_get_server();
+			$response = rest_ensure_response( apply_filters( 'rest_post_dispatch', rest_ensure_response( $response ), $server, $request ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
+			$failed   = $response->is_error();
+			$status   = (int) $response->get_status();
+			$shaped   = $server->response_to_data( $response, false );
 
-			try {
-				// The steps WordPress takes before it answers over HTTP, so
-				// "_fields" works and a site's own filters apply, whatever the
-				// shape of the answer.
-				$server   = rest_get_server();
-				$response = rest_ensure_response( apply_filters( 'rest_post_dispatch', rest_ensure_response( $response ), $server, $request ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
-				$failed   = $response->is_error();
-				$status   = (int) $response->get_status();
-				$data     = json_decode( (string) wp_json_encode( $response->get_data() ), true );
-
-				if ( ! $failed ) {
-					$shaped = $server->response_to_data( $response, false );
-
-					// The links are noise.
-					if ( is_array( $shaped ) ) {
-						unset( $shaped['_links'] );
-					}
-
-					$shaped = apply_filters( 'rest_pre_echo_response', $shaped, $server, $request ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
-					$data   = json_decode( (string) wp_json_encode( $shaped ), true );
-				}
-			} catch ( RuntimeException $stopped ) {
-				throw $stopped;
-			} catch ( Throwable $error ) {
-				// A filter that fails may have been there to hide something, so
-				// the unfiltered answer is not shown. The request itself went
-				// through, and the answer is left out.
-				unset( $error );
-
-				$withheld = true;
-				$data     = null;
+			// The links are noise.
+			if ( is_array( $shaped ) ) {
+				unset( $shaped['_links'] );
 			}
-		}
-	} catch ( RuntimeException $stopped ) {
-		unset( $stopped );
 
-		// Whatever the guard said is not passed on: it could hold anything.
-		return new WP_Error( 'request_stopped', 'WordPress stopped this change: a guard on the site refused it (for example, a page the site is served from cannot be deleted). Check the item in the WordPress admin.' );
+			$shaped = apply_filters( 'rest_pre_echo_response', $shaped, $server, $request ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
+			$data   = json_decode( (string) wp_json_encode( $shaped ), true );
+		} catch ( Throwable $error ) {
+			// A filter that fails, whatever it throws, may have been there to hide
+			// something, so the unfiltered answer is not shown. What the request
+			// did is kept as it stood: a change that was made is still reported
+			// as made, so nobody repeats it.
+			unset( $error );
+
+			$withheld = true;
+			$data     = null;
+		}
+
+		// WordPress sends nothing with a 204.
+		if ( 204 === $status ) {
+			$data = null;
+		}
+	} catch ( Throwable $error ) {
+		unset( $error );
+
+		if ( blueworx_mcp_site_stopped() ) {
+			// Whatever the guard said is not passed on: it could hold anything.
+			return new WP_Error( 'request_stopped', 'WordPress stopped this change: a guard on the site refused it (for example, a page the site is served from cannot be deleted). Check the item in the WordPress admin.' );
+		}
+
+		return new WP_Error( 'request_failed', 'The request failed inside WordPress before it answered, so it may or may not have gone through. Read the record to check before trying again.' );
 	} finally {
 		blueworx_mcp_site_catch_die( false );
 	}
@@ -503,8 +533,11 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 		// can use any code, and its message could hold a password. What is given
 		// is the code, the status, and the names of the fields it refused.
 		$fields = is_array( $data ) && ! empty( $data['data']['params'] ) && is_array( $data['data']['params'] ) ? $data['data']['params'] : array();
-		$named  = ! empty( $fields ) ? ' Fields it did not accept: ' . implode( ', ', array_map( 'strval', array_keys( $fields ) ) ) . '.' : '';
-		$why    = array(
+		// A list of names (the fields that are missing) or a map keyed by name (the fields refused).
+		$names = blueworx_mcp_is_list( $fields ) ? array_values( array_filter( $fields, 'is_string' ) ) : array_keys( $fields );
+		$names = array_filter( array_map( 'blueworx_mcp_site_field_name', $names ) );
+		$named = ! empty( $names ) ? ' Fields it did not accept: ' . implode( ', ', $names ) . '.' : '';
+		$why   = array(
 			400 => 'It did not accept the request.',
 			401 => 'Not signed in for that.',
 			403 => 'Not allowed.',
@@ -526,6 +559,16 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 }
 
 /**
+ * A field's name, cut down to plain characters, or an empty string.
+ *
+ * @param mixed $name Field name.
+ * @return string
+ */
+function blueworx_mcp_site_field_name( $name ) {
+	return substr( (string) preg_replace( '/[^A-Za-z0-9_.\[\]-]/', '', (string) $name ), 0, 60 );
+}
+
+/**
  * The short plain fields of a record, for an answer too large to show whole.
  *
  * @param mixed $data The answer.
@@ -542,7 +585,18 @@ function blueworx_mcp_site_brief( $data ) {
 
 	$brief = array();
 
+	// What names the record comes first, so it is never cut off.
+	foreach ( array( 'id', 'ID', 'slug', 'name', 'status' ) as $key ) {
+		if ( isset( $data[ $key ] ) && is_scalar( $data[ $key ] ) && ( ! is_string( $data[ $key ] ) || strlen( $data[ $key ] ) <= 200 ) ) {
+			$brief[ $key ] = $data[ $key ];
+		}
+	}
+
 	foreach ( $data as $key => $value ) {
+		if ( isset( $brief[ $key ] ) ) {
+			continue;
+		}
+
 		if ( is_scalar( $value ) && ( ! is_string( $value ) || strlen( $value ) <= 200 ) ) {
 			$brief[ $key ] = $value;
 		}

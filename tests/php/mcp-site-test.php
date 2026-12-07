@@ -1011,7 +1011,7 @@ check(
 check( 'a template in a folder with a space is a plain path', blueworx_mcp_site_plain_path( '/wp/v2/templates/My Themes/theme//home' ), true );
 check( 'a space elsewhere is not', blueworx_mcp_site_plain_path( '/wp/v2/pages/a b' ), false );
 check(
-	'POST to the autosaves of a template is an add',
+	'POST to the autosaves of a template is neither an add nor an edit',
 	blueworx_mcp_changelog_kind(
 		'site_request',
 		array(
@@ -1019,7 +1019,7 @@ check(
 			'path'   => '/wp/v2/templates/theme//home/autosaves',
 		)
 	),
-	'add'
+	'other'
 );
 check(
 	'POST to the template itself is an edit',
@@ -1032,5 +1032,110 @@ check(
 	),
 	'edit'
 );
+
+// ---- Review round 4.
+
+// A 204 carries nothing.
+$GLOBALS['answers']['DELETE /wp/v2/pages/204'] = new Fake_Response( array( 'id' => 204 ), 200 );
+$GLOBALS['filters']['rest_post_dispatch']      = function ( $response ) {
+	$response->status = 204;
+	return $response;
+};
+$empty = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'DELETE',
+		'path'   => '/wp/v2/pages/204',
+	)
+);
+check( 'a 204 has no data', array( $empty['status'], $empty['data'] ), array( 204, null ) );
+
+// A filter can change the status of an error too.
+$GLOBALS['answers']['POST /wp/v2/pages/400'] = new Fake_Response(
+	array(
+		'code'    => 'bad_thing',
+		'message' => 'x',
+	),
+	400
+);
+$GLOBALS['filters']['rest_post_dispatch']    = function ( $response ) {
+	$response->status = 422;
+	return $response;
+};
+$changed                                     = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/400',
+		'body'   => array( 'title' => 'x' ),
+	)
+);
+check( 'the filtered status of an error is reported', false !== strpos( $changed->get_error_message(), 'HTTP 422' ), true );
+
+// Whatever a filter throws, a change that was made is still reported as made.
+$GLOBALS['answers']['POST /wp/v2/pages']  = new Fake_Response( array( 'id' => 5 ), 201 );
+$GLOBALS['filters']['rest_post_dispatch'] = function () {
+	throw new RuntimeException( 'a plugin filter broke' );
+};
+$made                                     = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages',
+		'body'   => array( 'title' => 'x' ),
+	)
+);
+check( 'a RuntimeException from a filter does not turn a success into a failure', array( is_wp_error( $made ), $made['withheld'], $made['status'] ), array( false, true, 201 ) );
+unset( $GLOBALS['filters']['rest_post_dispatch'] );
+
+// A failure inside the route itself says it may have gone through.
+$GLOBALS['answers']['POST /wp/v2/pages/boom'] = function () {
+	throw new LogicException( 'secret internals' );
+};
+$boom = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/boom',
+		'body'   => array( 'title' => 'x' ),
+	)
+);
+check( 'a crash inside WordPress is a failure that says so, without its words', array( error_of( $boom ), false === strpos( $boom->get_error_message(), 'secret' ), false !== strpos( $boom->get_error_message(), 'may or may not' ) ), array( 'request_failed', true, true ) );
+
+// Missing fields are named.
+$GLOBALS['answers']['POST /wp/v2/pages/missing'] = new Fake_Response(
+	array(
+		'code'    => 'rest_missing_callback_param',
+		'message' => 'Missing parameter(s): title, status',
+		'data'    => array( 'params' => array( 'title', 'status' ) ),
+	),
+	400
+);
+$missing = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/missing',
+		'body'   => array( 'x' => 1 ),
+	)
+);
+check( 'the names of missing fields are given', false !== strpos( $missing->get_error_message(), 'title, status' ), true );
+
+// The id is kept, wherever it is.
+$many = array();
+for ( $i = 0; $i < 60; $i++ ) {
+	$many[ 'field_' . $i ] = 'v';
+}
+$many['id']                                   = 321;
+$many['content']                              = str_repeat( 'x', BLUEWORX_MCP_SITE_MAX_ANSWER + 10 );
+$GLOBALS['answers']['POST /wp/v2/pages/many'] = new Fake_Response( $many, 200 );
+$kept = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/many',
+		'body'   => array( 'title' => 'x' ),
+	)
+);
+check( 'the id of a large answer is kept after many other fields', $kept['data']['id'], 321 );
+
+// Accented letters in a theme folder.
+check( 'an accented theme folder is a plain path', blueworx_mcp_site_plain_path( '/wp/v2/templates/Café Theme//home' ), true );
+check( 'an accent elsewhere is not', blueworx_mcp_site_plain_path( '/wp/v2/pages/café' ), false );
+check( 'broken text is not', blueworx_mcp_site_plain_path( '/wp/v2/templates/' . chr( 255 ) . '//home' ), false );
 
 finish();

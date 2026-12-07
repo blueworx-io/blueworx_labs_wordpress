@@ -216,9 +216,11 @@ function blueworx_mcp_changelog_site_kind( $method, $path ) {
 	}
 
 	// A block template or template part is named "theme//slug"; POST to one edits it.
-	// POST to its autosaves makes an autosave, which is an add.
+	// POST to a template's autosaves saves an autosave: it makes one, or
+	// overwrites the one already there, and the path cannot say which, so it is
+	// neither an add nor an edit. Any other POST to a template edits it.
 	if ( 1 === preg_match( '#^/wp/v2/(templates|template-parts)/.+//.+#i', $path ) ) {
-		return 1 === preg_match( '#/autosaves$#i', rtrim( $path, '/' ) ) ? 'add' : 'edit';
+		return 1 === preg_match( '#/autosaves$#i', rtrim( $path, '/' ) ) ? 'other' : 'edit';
 	}
 
 	$segments = array_values( array_filter( explode( '/', strtolower( $path ) ), 'strlen' ) );
