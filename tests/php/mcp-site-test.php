@@ -42,9 +42,10 @@ function current_user_can( $capability ) {
 class WP_REST_Request {
 	public $method;
 	public $route;
-	public $query   = array();
-	public $headers = array();
-	public $body    = null;
+	public $query      = array();
+	public $headers    = array();
+	public $body       = null;
+	public $attributes = array();
 
 	public function __construct( $method = 'GET', $route = '' ) {
 		$this->method = $method;
@@ -61,6 +62,14 @@ class WP_REST_Request {
 
 	public function set_body( $body ) {
 		$this->body = $body;
+	}
+
+	public function set_attributes( $attributes ) {
+		$this->attributes = $attributes;
+	}
+
+	public function get_attributes() {
+		return $this->attributes;
 	}
 }
 
@@ -171,6 +180,11 @@ function rest_get_server() {
 function rest_do_request( $request ) {
 	$GLOBALS['sent'][] = $request;
 	$key               = $request->method . ' ' . $request->route;
+
+	// WordPress hands the matched route's own description to the request.
+	if ( isset( $GLOBALS['route_args'][ $key ] ) ) {
+		$request->set_attributes( array( 'args' => $GLOBALS['route_args'][ $key ] ) );
+	}
 
 	if ( isset( $GLOBALS['answers'][ $key ] ) ) {
 		$answer = $GLOBALS['answers'][ $key ];
@@ -702,7 +716,11 @@ check( 'it can still run the content tools', blueworx_mcp_site_grant_refusal( 'l
 check( 'a new one can run the site tools', blueworx_mcp_site_grant_refusal( 'site_request', $new ), null );
 
 // A plugin's own words are not passed on; WordPress's are.
-$GLOBALS['answers']['PATCH /surecart/v1/products/bad'] = new Fake_Response(
+$GLOBALS['route_args']['PATCH /surecart/v1/products/bad'] = array(
+	'name'  => array(),
+	'price' => array(),
+);
+$GLOBALS['answers']['PATCH /surecart/v1/products/bad']    = new Fake_Response(
 	array(
 		'code'    => 'plugin_failed',
 		'message' => 'Could not sign in with key sk-live-SECRET',
@@ -1099,7 +1117,11 @@ $boom = blueworx_mcp_tool_site_request(
 check( 'a crash inside WordPress is a failure that says so, without its words', array( error_of( $boom ), false === strpos( $boom->get_error_message(), 'secret' ), false !== strpos( $boom->get_error_message(), 'may or may not' ) ), array( 'request_failed', true, true ) );
 
 // Missing fields are named.
-$GLOBALS['answers']['POST /wp/v2/pages/missing'] = new Fake_Response(
+$GLOBALS['route_args']['POST /wp/v2/pages/missing'] = array(
+	'title'  => array( 'required' => true ),
+	'status' => array( 'required' => true ),
+);
+$GLOBALS['answers']['POST /wp/v2/pages/missing']    = new Fake_Response(
 	array(
 		'code'    => 'rest_missing_callback_param',
 		'message' => 'Missing parameter(s): title, status',
@@ -1137,5 +1159,193 @@ check( 'the id of a large answer is kept after many other fields', $kept['data']
 check( 'an accented theme folder is a plain path', blueworx_mcp_site_plain_path( '/wp/v2/templates/Café Theme//home' ), true );
 check( 'an accent elsewhere is not', blueworx_mcp_site_plain_path( '/wp/v2/pages/café' ), false );
 check( 'broken text is not', blueworx_mcp_site_plain_path( '/wp/v2/templates/' . chr( 255 ) . '//home' ), false );
+
+// ---- Review round 5.
+
+// A filter that marks an error as a success does not make it one.
+$GLOBALS['answers']['POST /wp/v2/pages/masked'] = new Fake_Response(
+	array(
+		'code'    => 'plugin_refused',
+		'message' => 'Refused for owner hunter2',
+	),
+	403
+);
+$GLOBALS['filters']['rest_post_dispatch']       = function ( $response ) {
+	$response->status = 200;
+	return $response;
+};
+$masked = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/masked',
+		'body'   => array( 'title' => 'x' ),
+	)
+);
+unset( $GLOBALS['filters']['rest_post_dispatch'] );
+check(
+	'an error a filter marks 200 is still a failure, with its own status and without its words',
+	array( error_of( $masked ), is_wp_error( $masked ) && false !== strpos( $masked->get_error_message(), 'HTTP 403' ), is_wp_error( $masked ) && false === strpos( $masked->get_error_message(), 'hunter2' ) ),
+	array( 'plugin_refused', true, true )
+);
+
+// Only real field names are named from a plugin's error.
+$GLOBALS['route_args']['POST /wp/v2/pages/private'] = array( 'title' => array() );
+$GLOBALS['answers']['POST /wp/v2/pages/private']    = new Fake_Response(
+	array(
+		'code' => 'plugin_refused',
+		'data' => array( 'params' => array( 'title', 'sk-live-PRIVATE1', 'colour' ) ),
+	),
+	400
+);
+$private = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/private',
+		'body'   => array( 'colour' => 'red' ),
+	)
+);
+check(
+	'a list names only the route\'s fields and those sent, never another value in it',
+	array( false !== strpos( $private->get_error_message(), 'title, colour' ), false === strpos( $private->get_error_message(), 'PRIVATE1' ) ),
+	array( true, true )
+);
+$GLOBALS['answers']['POST /wp/v2/pages/private'] = new Fake_Response(
+	array(
+		'code' => 'plugin_refused',
+		'data' => array(
+			'params' => array(
+				'title'            => 'bad',
+				'sk-live-PRIVATE2' => 'bad',
+			),
+		),
+	),
+	400
+);
+$private = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages/private',
+		'body'   => array( 'colour' => 'red' ),
+	)
+);
+check(
+	'and a map the same, by its keys',
+	array( false !== strpos( $private->get_error_message(), 'accept: title.' ), false === strpos( $private->get_error_message(), 'PRIVATE2' ) ),
+	array( true, true )
+);
+
+/**
+ * A record that cannot be made into JSON does not turn a change that was made into a failure.
+ */
+class Unencodable_Record implements JsonSerializable {
+	#[\ReturnTypeWillChange]
+	public function jsonSerialize() {
+		throw new RuntimeException( 'cannot encode' );
+	}
+}
+$GLOBALS['answers']['POST /wp/v2/pages'] = new Fake_Response( new Unencodable_Record(), 201 );
+$made                                    = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/pages',
+		'body'   => array( 'title' => 'x' ),
+	)
+);
+check( 'an answer that cannot be encoded is left out, and the change is still reported as made', array( is_wp_error( $made ), is_array( $made ) ? $made['withheld'] : null, is_array( $made ) ? $made['status'] : null ), array( false, true, 201 ) );
+
+// An accent stored apart from its letter.
+check( 'a theme folder with a separate accent is a plain path', blueworx_mcp_site_plain_path( "/wp/v2/templates/Cafe\u{0301} Theme//home" ), true );
+check( 'an accent with no letter before it is not', blueworx_mcp_site_plain_path( "/wp/v2/templates/\u{0301}x//home" ), false );
+check( 'nor a separate accent outside a template id', blueworx_mcp_site_plain_path( "/wp/v2/pages/cafe\u{0301}" ), false );
+
+// A new autosave is an add, one that overwrites is an edit.
+$autosaves = array(
+	'method' => 'POST',
+	'path'   => '/wp/v2/posts/12/autosaves',
+	'body'   => array( 'content' => 'x' ),
+);
+check(
+	'POST to the autosaves of a template with a single-slash id is not an add',
+	blueworx_mcp_changelog_kind(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/templates/theme/home/autosaves',
+		)
+	),
+	'other'
+);
+check(
+	'POST to a template with a single-slash id is an edit',
+	blueworx_mcp_changelog_kind(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/templates/theme/home',
+		)
+	),
+	'edit'
+);
+check(
+	'POST to make a template is still an add',
+	blueworx_mcp_changelog_kind(
+		'site_request',
+		array(
+			'method' => 'POST',
+			'path'   => '/wp/v2/templates',
+		)
+	),
+	'add'
+);
+check( 'the kind the tool worked out is used', blueworx_mcp_changelog_kind( 'site_request', $autosaves, 'add' ), 'add' );
+check( 'a made-up kind is not', blueworx_mcp_changelog_kind( 'site_request', $autosaves, 'boom' ), 'other' );
+
+$GLOBALS['answers']['GET /wp/v2/posts/12/autosaves']  = new Fake_Response(
+	array(
+		array(
+			'id'     => 101,
+			'parent' => 12,
+		),
+	),
+	200
+);
+$GLOBALS['answers']['POST /wp/v2/posts/12/autosaves'] = new Fake_Response(
+	array(
+		'id'     => 101,
+		'parent' => 12,
+	),
+	200
+);
+check( 'an autosave that overwrites the one there is an edit', blueworx_mcp_tool_site_request( $autosaves )['_log'][2] ?? null, 'edit' );
+$GLOBALS['answers']['POST /wp/v2/posts/12/autosaves'] = new Fake_Response(
+	array(
+		'id'     => 102,
+		'parent' => 12,
+	),
+	200
+);
+check( 'a new autosave is an add', blueworx_mcp_tool_site_request( $autosaves )['_log'][2] ?? null, 'add' );
+$GLOBALS['answers']['POST /wp/v2/posts/12/autosaves'] = new Fake_Response(
+	array(
+		'id'     => 12,
+		'parent' => 0,
+	),
+	200
+);
+check( 'an autosave of a draft saves the draft itself, an edit', blueworx_mcp_tool_site_request( $autosaves )['_log'][2] ?? null, 'edit' );
+$GLOBALS['answers']['GET /wp/v2/templates/theme/home/autosaves']  = new Fake_Response( array(), 200 );
+$GLOBALS['answers']['POST /wp/v2/templates/theme/home/autosaves'] = new Fake_Response( array( 'id' => 'theme//home' ), 200 );
+$autosave = blueworx_mcp_tool_site_request(
+	array(
+		'method' => 'POST',
+		'path'   => '/wp/v2/templates/theme/home/autosaves',
+		'body'   => array( 'content' => 'x' ),
+	)
+);
+check( 'a template autosave that saves the template itself is an edit, whichever slash', $autosave['_log'][2] ?? null, 'edit' );
+unset( $GLOBALS['answers']['GET /wp/v2/posts/12/autosaves'] );
+$GLOBALS['answers']['POST /wp/v2/posts/12/autosaves'] = new Fake_Response( array( 'id' => 103 ), 200 );
+check( 'when the autosaves there cannot be read, it is neither', blueworx_mcp_tool_site_request( $autosaves )['_log'][2] ?? null, 'other' );
+check( 'any other change carries no kind of its own', array( isset( $made['_log'] ), isset( $made['_log'][2] ) ), array( true, false ) );
 
 finish();

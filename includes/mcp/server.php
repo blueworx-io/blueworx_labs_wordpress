@@ -605,6 +605,7 @@ function blueworx_mcp_call_tool( $name, $args, $grant ) {
 				'message' => '',
 				'action'  => isset( $result['_log'] ) ? (string) $result['_log'][0] : blueworx_mcp_changelog_tools()[ $name ][1],
 				'target'  => isset( $result['_log'] ) ? (string) $result['_log'][1] : blueworx_mcp_changelog_target_from_args( $name, $args ),
+				'kind'    => isset( $result['_log'][2] ) ? (string) $result['_log'][2] : '',
 				'before'  => $before,
 				'after'   => blueworx_mcp_changelog_snapshot( $name, $args, $result ),
 			)

@@ -167,9 +167,15 @@ function blueworx_mcp_changelog_tracks( $name, $args ) {
  *
  * @param string $name Tool name.
  * @param array  $args Arguments.
+ * @param string $told The kind the tool itself worked out from what happened
+ *                     (site_request does, for an autosave), or empty.
  * @return string
  */
-function blueworx_mcp_changelog_kind( $name, $args ) {
+function blueworx_mcp_changelog_kind( $name, $args, $told = '' ) {
+	if ( in_array( $told, array( 'add', 'edit', 'delete', 'other' ), true ) ) {
+		return $told;
+	}
+
 	if ( 'forge_request' === $name ) {
 		$kinds = array(
 			'POST'   => 'add',
@@ -215,12 +221,18 @@ function blueworx_mcp_changelog_site_kind( $method, $path ) {
 		return 'other';
 	}
 
-	// A block template or template part is named "theme//slug"; POST to one edits it.
-	// POST to a template's autosaves saves an autosave: it makes one, or
-	// overwrites the one already there, and the path cannot say which, so it is
-	// neither an add nor an edit. Any other POST to a template edits it.
-	if ( 1 === preg_match( '#^/wp/v2/(templates|template-parts)/.+//.+#i', $path ) ) {
-		return 1 === preg_match( '#/autosaves$#i', rtrim( $path, '/' ) ) ? 'other' : 'edit';
+	// POST to a record's autosaves saves an autosave: it makes one, or
+	// overwrites the one already there, and the path cannot say which, so here
+	// it is neither an add nor an edit. site_request works out which from what
+	// happened, and says so.
+	if ( 1 === preg_match( '#/autosaves$#i', rtrim( $path, '/' ) ) ) {
+		return 'other';
+	}
+
+	// A block template or template part is named "theme//slug", and WordPress
+	// takes "theme/slug" for it too; POST to one edits it.
+	if ( 1 === preg_match( '#^/wp/v2/(templates|template-parts)/[^/]#i', $path ) ) {
+		return 'edit';
 	}
 
 	$segments = array_values( array_filter( explode( '/', strtolower( $path ) ), 'strlen' ) );
@@ -614,6 +626,7 @@ function blueworx_mcp_changelog_target_from_args( $name, $args ) {
  *     @type string      $outcome 'worked' or 'failed'.
  *     @type string      $message Why it failed, or empty.
  *     @type string      $target  What it was done to.
+ *     @type string      $kind    The kind of change, where the tool worked it out (optional).
  *     @type string      $action  Plain verb, e.g. "updated".
  *     @type array|null  $before  Record before.
  *     @type array|null  $after   Record after.
@@ -646,7 +659,7 @@ function blueworx_mcp_changelog_record( $row ) {
 				'session_id'  => blueworx_mcp_changelog_cut( $grant['grant_id'] ?? '', 40 ),
 				'client_name' => blueworx_mcp_changelog_cut( $grant['client_name'] ?? '', 200 ),
 				'tool'        => blueworx_mcp_changelog_cut( $tool, 60 ),
-				'kind'        => blueworx_mcp_changelog_kind( $tool, (array) $row['args'] ),
+				'kind'        => blueworx_mcp_changelog_kind( $tool, (array) $row['args'], (string) ( $row['kind'] ?? '' ) ),
 				'action'      => blueworx_mcp_changelog_cut( $row['action'], 60 ),
 				'target'      => blueworx_mcp_changelog_cut( $row['target'], 2000 ),
 				'outcome'     => 'failed' === $row['outcome'] ? 'failed' : 'worked',

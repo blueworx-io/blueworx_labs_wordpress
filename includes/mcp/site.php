@@ -131,11 +131,14 @@ function blueworx_mcp_site_plain_path( $path ) {
 	}
 
 	// A theme's folder may have a space or an accented letter in its name, which
-	// WordPress accepts in a block template's id and nowhere else.
+	// WordPress accepts in a block template's id and nowhere else. An accent can
+	// be stored as its own character after the letter (as macOS names folders),
+	// so a letter takes any accents that follow it; an accent on its own does not
+	// pass. Done without the intl extension, which not every host has.
 	$check = $path;
 
 	if ( 1 === preg_match( '#^(/wp/v2/(?:templates|template-parts)/)(.*)$#s', $path, $parts ) ) {
-		$id = preg_replace( '/[\p{L}\p{N} ]/u', '_', $parts[2] );
+		$id = preg_replace( '/\p{L}\p{M}*|[\p{N} ]/u', '_', $parts[2] );
 
 		if ( ! is_string( $id ) ) {
 			return false;
@@ -471,20 +474,38 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 		$failed   = $response->is_error();
 		$status   = (int) $response->get_status();
 		$withheld = false;
-
-		// Plain arrays first, so the filters below never meet a model object.
-		$data = json_decode( (string) wp_json_encode( $response->get_data() ), true );
-		$response->set_data( $data );
+		$masked   = false;
+		$data     = null;
+		$original = null;
 
 		try {
+			// Plain arrays first, so the filters below never meet a model object.
+			// The request has already done its work here, so a record that cannot
+			// be made into JSON leaves the answer out, not the outcome.
+			$data     = json_decode( (string) wp_json_encode( $response->get_data() ), true );
+			$original = $data;
+			$response->set_data( $data );
+
 			// The steps WordPress takes before it answers over HTTP, for an
 			// error as much as an answer, so "_fields" works and a site's own
 			// filters apply, whatever the shape of the answer.
 			$server   = rest_get_server();
 			$response = rest_ensure_response( apply_filters( 'rest_post_dispatch', rest_ensure_response( $response ), $server, $request ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WordPress's own hook, applied as the REST server does.
-			$failed   = $response->is_error();
-			$status   = (int) $response->get_status();
-			$shaped   = $server->response_to_data( $response, false );
+
+			// A filter may turn an answer into an error, and may change an
+			// error's status, and then the final status is the one reported.
+			// It cannot turn an error into a success: the request still failed,
+			// so it is reported as the error it was.
+			if ( $response->is_error() ) {
+				$failed = true;
+				$status = (int) $response->get_status();
+			} elseif ( $failed ) {
+				$masked = true;
+			} else {
+				$status = (int) $response->get_status();
+			}
+
+			$shaped = $server->response_to_data( $response, false );
 
 			// The links are noise.
 			if ( is_array( $shaped ) ) {
@@ -522,8 +543,10 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 	}
 
 	if ( $failed ) {
-		$code = is_array( $data ) && isset( $data['code'] ) ? preg_replace( '/[^A-Za-z0-9_.-]/', '', (string) $data['code'] ) : 'request_failed';
-		$code = '' === $code ? 'request_failed' : $code;
+		// An error a filter dressed up as a success is read as WordPress gave it.
+		$refusal = $masked ? $original : $data;
+		$code    = is_array( $refusal ) && isset( $refusal['code'] ) ? preg_replace( '/[^A-Za-z0-9_.-]/', '', (string) $refusal['code'] ) : 'request_failed';
+		$code    = '' === $code ? 'request_failed' : $code;
 
 		if ( 'rest_no_route' === $code ) {
 			return new WP_Error( $code, 'No route answers ' . $method . ' ' . $path . '. list_site_routes shows the routes and the methods each takes.' );
@@ -532,10 +555,10 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
 		// The wording of an error is never passed on, whoever wrote it: a plugin
 		// can use any code, and its message could hold a password. What is given
 		// is the code, the status, and the names of the fields it refused.
-		$fields = is_array( $data ) && ! empty( $data['data']['params'] ) && is_array( $data['data']['params'] ) ? $data['data']['params'] : array();
+		$fields = is_array( $refusal ) && ! empty( $refusal['data']['params'] ) && is_array( $refusal['data']['params'] ) ? $refusal['data']['params'] : array();
 		// A list of names (the fields that are missing) or a map keyed by name (the fields refused).
 		$names = blueworx_mcp_is_list( $fields ) ? array_values( array_filter( $fields, 'is_string' ) ) : array_keys( $fields );
-		$names = array_filter( array_map( 'blueworx_mcp_site_field_name', $names ) );
+		$names = blueworx_mcp_site_known_fields( $names, $request, $query, $body );
 		$named = ! empty( $names ) ? ' Fields it did not accept: ' . implode( ', ', $names ) . '.' : '';
 		$why   = array(
 			400 => 'It did not accept the request.',
@@ -566,6 +589,38 @@ function blueworx_mcp_site_dispatch( $method, $path, $query = array(), $body = n
  */
 function blueworx_mcp_site_field_name( $name ) {
 	return substr( (string) preg_replace( '/[^A-Za-z0-9_.\[\]-]/', '', (string) $name ), 0, 60 );
+}
+
+/**
+ * The names an error gave that are really fields, cut down to plain characters.
+ *
+ * A plugin can put anything in its error's list of fields, a private value too,
+ * so a name is only passed on when the route describes a field by it or the
+ * call sent one.
+ *
+ * @param array           $names   Names the error gave.
+ * @param WP_REST_Request $request The request, which WordPress has given the matched route's description.
+ * @param array           $query   Query parameters sent.
+ * @param array|null      $body    Body fields sent, or null.
+ * @return string[]
+ */
+function blueworx_mcp_site_known_fields( $names, $request, $query, $body ) {
+	$route = method_exists( $request, 'get_attributes' ) ? (array) $request->get_attributes() : array();
+	$known = array_merge(
+		isset( $route['args'] ) && is_array( $route['args'] ) ? array_keys( $route['args'] ) : array(),
+		array_keys( (array) $query ),
+		is_array( $body ) ? array_keys( $body ) : array()
+	);
+	$known = array_map( 'strval', $known );
+	$found = array();
+
+	foreach ( $names as $name ) {
+		if ( is_scalar( $name ) && in_array( (string) $name, $known, true ) ) {
+			$found[] = blueworx_mcp_site_field_name( $name );
+		}
+	}
+
+	return array_values( array_unique( array_filter( $found ) ) );
 }
 
 /**
@@ -778,6 +833,11 @@ function blueworx_mcp_tool_site_request( $args ) {
 		return new WP_Error( 'conflicting_parameter', 'The path already gives "' . implode( '", "', $taken ) . '", so it cannot be sent in the query or body too. Put it in the path only.' );
 	}
 
+	// Saving an autosave makes one, or overwrites the one already there, and
+	// only the autosaves there beforehand can tell the changelog which.
+	$autosave = 'POST' === $method && 1 === preg_match( '#/autosaves/?$#i', $path );
+	$earlier  = $autosave ? blueworx_mcp_site_autosave_ids( $path ) : null;
+
 	$answer = blueworx_mcp_site_dispatch( $method, $path, $query, $body );
 
 	if ( is_wp_error( $answer ) ) {
@@ -817,7 +877,77 @@ function blueworx_mcp_tool_site_request( $args ) {
 
 	if ( 'GET' !== $method ) {
 		$out['_log'] = array( 'called', 'Site ' . $method . ' ' . $path );
+
+		if ( $autosave ) {
+			$out['_log'][] = blueworx_mcp_site_autosave_kind( $path, $earlier, $answer['data'] );
+		}
 	}
 
 	return $out;
+}
+
+/**
+ * The ids of the autosaves a record has now, or null when they cannot be read.
+ *
+ * @param string $path The record's autosaves route, e.g. "/wp/v2/posts/12/autosaves".
+ * @return string[]|null Ids, compared with blueworx_mcp_site_autosave_key().
+ */
+function blueworx_mcp_site_autosave_ids( $path ) {
+	$answer = blueworx_mcp_site_dispatch( 'GET', $path );
+
+	if ( is_wp_error( $answer ) || ! is_array( $answer['data'] ) || ! blueworx_mcp_is_list( $answer['data'] ) ) {
+		return null;
+	}
+
+	$ids = array();
+
+	foreach ( $answer['data'] as $item ) {
+		if ( is_array( $item ) && isset( $item['id'] ) && is_scalar( $item['id'] ) ) {
+			$ids[] = blueworx_mcp_site_autosave_key( $item['id'] );
+		}
+	}
+
+	return $ids;
+}
+
+/**
+ * An id as it is compared: a template's "theme//slug" and "theme/slug" are one.
+ *
+ * @param mixed $id Id.
+ * @return string
+ */
+function blueworx_mcp_site_autosave_key( $id ) {
+	return strtolower( str_replace( '//', '/', (string) $id ) );
+}
+
+/**
+ * What saving an autosave did, for the changelog.
+ *
+ * "edit" when it overwrote an autosave that was there, or saved the record
+ * itself (WordPress saves a draft straight into the draft for its own author,
+ * and answers with the draft); "add" when it made a new autosave; "other" when
+ * that cannot be told.
+ *
+ * @param string        $path    The autosaves route that was called.
+ * @param string[]|null $earlier The autosaves there before, or null when they could not be read.
+ * @param mixed         $data    What the route answered.
+ * @return string add, edit or other.
+ */
+function blueworx_mcp_site_autosave_kind( $path, $earlier, $data ) {
+	if ( ! is_array( $data ) || ! isset( $data['id'] ) || ! is_scalar( $data['id'] ) || '' === (string) $data['id'] ) {
+		return 'other';
+	}
+
+	$id     = '/' . blueworx_mcp_site_autosave_key( $data['id'] );
+	$record = blueworx_mcp_site_autosave_key( (string) preg_replace( '#/autosaves/?$#i', '', $path ) );
+
+	if ( substr( $record, -strlen( $id ) ) === $id ) {
+		return 'edit';
+	}
+
+	if ( null === $earlier ) {
+		return 'other';
+	}
+
+	return in_array( substr( $id, 1 ), $earlier, true ) ? 'edit' : 'add';
 }
