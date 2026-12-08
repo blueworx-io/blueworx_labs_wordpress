@@ -4,6 +4,30 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.110.0] - 2026-12-08
+
+### Fixed
+- Connect Claude site changes: a refused change is always reported and recorded as refused, even when a site filter marks it as fine.
+- A refusal names only real field names, so nothing private a plugin put in its list of fields reaches Claude or the changelog.
+- A change that was made is reported as made even when its answer cannot be shown, so Claude does not repeat it.
+- Block templates in a theme folder whose accented name is stored the macOS way (the accent kept apart from its letter) can be changed.
+- The Claude changelog now marks a new autosave as an add and one that replaces an earlier autosave as an edit, and a template named "theme/slug" (one slash) as an edit.
+
+## [1.109.0] - 2026-12-07
+
+### Added
+- **Connect Claude can now change the whole site, for administrators only.** Two new tools, `list_site_routes` and `site_request`, let Claude find and call any route the site answers, as the administrator who approved the connection: SureCart's products, prices, coupons, store settings and other store records, the site's own settings, content of any kind, and the settings other plugins keep on their own screens.
+  - The site's own permission checks and validation apply to every call, as in the admin. Anyone who is not an administrator is refused on every call, not only when connecting.
+  - It needs fresh consent: the approval screen now says site-wide changes are part of it. Only the new approval form can grant it, so an approval page left open from before the update cannot. A connection approved before this update stays content only (it is not offered the new tools, and the Connect Claude screen marks it) until it is disconnected and connected again.
+  - Closed for good, because they would hand over the site rather than change it: installing, switching on or deleting plugins and themes, creating or changing users, application passwords, the batch route and the block directory. Forge keeps its own tools. Nothing can be added to or deleted from the media library (no upload, no import from an address); a media item's details can still be edited.
+  - A plugin's own error wording is not passed on (it could hold a key): Whoever wrote the error, Claude gets the code, the status and the names of the fields refused, never the wording. A page a plugin built cannot be deleted, and that comes back as a refusal (without the guard's own words) and is recorded. An id in the query or body that would override the one in the path is refused, so the changelog always names the record that was changed. `_fields` works for reading (a change always answers with the whole record, so the changelog keeps it), `_embed` is not offered (it would fetch other records on its own, past the closed routes), the site's own response filters apply to every answer (if one fails, the answer is left out rather than shown unfiltered, and the final status is the one reported), a very large answer keeps its short fields such as the id (first), a 204 carries no data, an error is filtered like an answer, and a filter that throws never turns a change that was made into a failure, and block template ids (`theme//slug`, also in a theme folder) are accepted.
+  - Anything that looks like a key, token or password is left out of what Claude sees.
+  - Every change is in the Claude changelog, as "Site POST /wp/v2/settings" and the like, with the record before and after where it can be read, and as a failed change when it did not work. Reading is not recorded.
+- The Connect Claude screen, the Enhancements description, the Claude instructions and `docs/mcp-setup-guide.md` now say what Claude can and cannot do.
+
+### Changed
+- The content and category tools still leave SureCart's own product, collection and form records and its checkout, shop and account pages alone, but their refusal now points to `site_request` instead of saying SureCart can only be read.
+
 ## [1.108.0] - 2026-12-07
 
 ### Added

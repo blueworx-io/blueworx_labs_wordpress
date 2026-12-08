@@ -2,8 +2,9 @@
 /**
  * BlueWorx: Connect Claude — the SureCart helpers.
  *
- * SureCart is the shop on a site. The tools built on these helpers only look:
- * they read SureCart's own REST routes inside this request and never write.
+ * SureCart is the shop on a site. The four tools built on these helpers only
+ * look: they read SureCart's own REST routes inside this request and never
+ * write. Changing the shop is site_request's job (includes/mcp/site.php).
  * This file is the shared layer under them: which record types exist, which of
  * them hold customers' personal details, how a record is cleaned and shaped
  * before Claude sees it, and where its screen is in the WordPress admin.
@@ -619,9 +620,9 @@ function blueworx_mcp_surecart_locked_error( $name, $label ) {
 		'sc_collection' => blueworx_mcp_surecart_admin_link( 'product_collections' ),
 		'sc_form'       => admin_url( 'admin.php?page=sc-forms' ),
 	);
-	$message = $label . ' belongs to SureCart, which Claude can only read. Change it in SureCart.';
+	$message = $label . ' belongs to SureCart, and the content tools do not change it. Change it with site_request on SureCart\'s own routes (/surecart/v1), or in SureCart.';
 	if ( ! empty( $screens[ $name ] ) ) {
-		$message = $label . ' belongs to SureCart, which Claude can only read. Change it in SureCart: ' . $screens[ $name ];
+		$message = $label . ' belongs to SureCart, and the content tools do not change it. Change it with site_request on SureCart\'s own routes (/surecart/v1), or in SureCart: ' . $screens[ $name ];
 	}
 	return new WP_Error( 'surecart_read_only', $message );
 }
@@ -651,7 +652,7 @@ function blueworx_mcp_surecart_page_locked_error( $id ) {
 	);
 	foreach ( $pages as $name => $label ) {
 		if ( (int) get_option( 'surecart_' . $name . '_page_id' ) === $id ) {
-			return new WP_Error( 'surecart_read_only', 'This is ' . $label . ', which Claude can only read, because changing it could break the live shop. Change it in SureCart: ' . admin_url( 'admin.php?page=sc-settings' ) );
+			return new WP_Error( 'surecart_read_only', 'This is ' . $label . ', which the content tools do not change, because changing it could break the live shop. Change it in SureCart: ' . admin_url( 'admin.php?page=sc-settings' ) );
 		}
 	}
 	return null;

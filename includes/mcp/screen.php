@@ -91,8 +91,8 @@ function blueworx_render_mcp_page() {
 		array(
 			'title'   => __( 'Connect Claude', 'blueworx-labs-wordpress' ),
 			'lede'    => blueworx_mcp_forge_active()
-				? __( 'Lets Claude read and edit this site\'s content and anything in Forge for you, after an administrator approves it. It cannot touch files, plugins, themes, WordPress settings or users.', 'blueworx-labs-wordpress' )
-				: __( 'Lets Claude read and edit this site\'s content for you, after an administrator approves it. It cannot touch files, plugins, themes, settings or users.', 'blueworx-labs-wordpress' ),
+				? __( 'Lets Claude read and change this site for you (its content, settings, SureCart and any plugin\'s settings, and anything in Forge), after an administrator approves it. Every change is listed in the Claude changelog. It cannot upload files, install or change plugins and themes, or change users.', 'blueworx-labs-wordpress' )
+				: __( 'Lets Claude read and change this site for you (its content, settings, SureCart and any plugin\'s settings), after an administrator approves it. Every change is listed in the Claude changelog. It cannot upload files, install or change plugins and themes, or change users.', 'blueworx-labs-wordpress' ),
 			'actions' => blueworx_ds_badge(
 				$on ? __( 'On', 'blueworx-labs-wordpress' ) : __( 'Off', 'blueworx-labs-wordpress' ),
 				$on ? 'success' : 'neutral',
@@ -118,7 +118,7 @@ function blueworx_render_mcp_page() {
 	);
 
 	echo '<section class="bw-card bw-supportcard"><div class="bw-card__head"><div class="bw-card__titles">';
-	echo '<p class="bw-card__eyebrow">' . esc_html__( 'Administrators only, content only', 'blueworx-labs-wordpress' ) . '</p>';
+	echo '<p class="bw-card__eyebrow">' . esc_html__( 'Administrators only', 'blueworx-labs-wordpress' ) . '</p>';
 	echo '<h2 class="bw-card__title">' . esc_html__( 'Claude connection', 'blueworx-labs-wordpress' ) . '</h2>';
 	echo '</div><div class="bw-card__actions">';
 	echo $switch; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- built above from escaped parts.
@@ -208,7 +208,13 @@ function blueworx_render_mcp_page() {
 					__( 'Connected %s', 'blueworx-labs-wordpress' ),
 					blueworx_mcp_format_time( $grant['created'] )
 				)
-			) . '</span></td>';
+			) . '</span>';
+
+			if ( ! blueworx_mcp_grant_site_access( $grant ) ) {
+				echo '<span class="bw-table__sub" data-testid="bw-mcp-content-only">' . esc_html__( 'Content only. Disconnect and connect again to allow changes to settings and SureCart.', 'blueworx-labs-wordpress' ) . '</span>';
+			}
+
+			echo '</td>';
 			echo '<td>' . esc_html( blueworx_mcp_user_name( $grant['user_id'] ) ) . '</td>';
 			echo '<td>' . esc_html( blueworx_mcp_format_time( $used[ $grant_id ] ?? 0 ) ) . '</td>';
 			echo '<td><form method="post" action="' . $action . '">' . $nonce; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.

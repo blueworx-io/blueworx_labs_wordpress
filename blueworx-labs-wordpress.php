@@ -3,7 +3,7 @@
  * Plugin Name:       BlueWorx Labs | WordPress Enhancements
  * Plugin URI:        https://blueworx.io/
  * Description:       Site hardening, admin and media tools, cache refresh, and profile enhancements.
- * Version:           1.108.0
+ * Version:           1.110.0
  * Requires at least: 5.0
  * Requires PHP:      8.0
  * Author:            BlueWorx
@@ -63,7 +63,7 @@ if ( defined( 'BLUEWORX_PLUGIN_UPDATE_TOKEN' ) && BLUEWORX_PLUGIN_UPDATE_TOKEN )
 $blueworx_update_checker->getVcsApi()->enableReleaseAssets();
 
 if ( ! defined( 'BLUEWORX_LABS_VERSION' ) ) {
-	define( 'BLUEWORX_LABS_VERSION', '1.108.0' );
+	define( 'BLUEWORX_LABS_VERSION', '1.110.0' );
 }
 
 // The main plugin file's own path. Two things need it by name rather than by
@@ -140,6 +140,7 @@ require_once BLUEWORX_LABS_PATH . 'includes/mcp/oauth.php';
 require_once BLUEWORX_LABS_PATH . 'includes/mcp/server.php';
 require_once BLUEWORX_LABS_PATH . 'includes/mcp/forge.php';
 require_once BLUEWORX_LABS_PATH . 'includes/mcp/surecart.php';
+require_once BLUEWORX_LABS_PATH . 'includes/mcp/site.php';
 require_once BLUEWORX_LABS_PATH . 'includes/mcp/screen.php';
 require_once BLUEWORX_LABS_PATH . 'includes/mcp/changelog.php';
 require_once BLUEWORX_LABS_PATH . 'includes/auto-updates.php';
