@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.110.0] - 2026-12-08
+
+### Fixed
+- Connect Claude site changes: a refused change is always reported and recorded as refused, even when a site filter marks it as fine.
+- A refusal names only real field names, so nothing private a plugin put in its list of fields reaches Claude or the changelog.
+- A change that was made is reported as made even when its answer cannot be shown, so Claude does not repeat it.
+- Block templates in a theme folder whose accented name is stored the macOS way (the accent kept apart from its letter) can be changed.
+- The Claude changelog now marks a new autosave as an add and one that replaces an earlier autosave as an edit, and a template named "theme/slug" (one slash) as an edit.
+
 ## [1.109.0] - 2026-12-07
 
 ### Added
