@@ -1,0 +1,16 @@
+name: Theme follows plugin
+# Work that goes into this plugin must also go into the BlueWorx theme (one way
+# only). A pull request that changes includes/ or assets/ must link the matching
+# theme pull request, or say why it is not needed, in its description:
+#   Theme: https://github.com/blueworx-io/blueworx_labs_wordpress_theme/pull/<number>
+#   Theme: not needed - <reason>
+# See docs/theme-follows-plugin.md in bluegroup_core_foundation.
+on:
+  pull_request:
+    # `edited` so fixing the description re-runs this check (only this one).
+    types: [opened, edited, synchronize, reopened]
+jobs:
+  theme-follows-plugin:
+    uses: blueworx-io/bluegroup_core_foundation/.github/workflows/theme-follows-plugin.yml@v1
+    with:
+      foundation_ref: v1
