@@ -4,6 +4,14 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.111.0] - 2026-12-11
+
+### Added
+- New Cookie consent switch under Enhancements, Analytics & Tracking, the same as in the BlueWorx theme. Switching it on installs the free SureCookie plugin and sets it up: visitors are asked first, and Google Tag Manager, Analytics and the Meta pixel wait until they agree.
+- The banner offers Accept All and Decline side by side, looking the same, so saying no is as easy as saying yes.
+- The banner uses the theme's colours (Astra, Elementor or a block theme) and the site's fonts, and links to the privacy policy.
+- A Cookie settings link goes into the footer menu so visitors can change their answer later. The Cookie consent screen lets you pick a different menu.
+
 ## [1.110.1] - 2026-12-11
 
 ### Added
