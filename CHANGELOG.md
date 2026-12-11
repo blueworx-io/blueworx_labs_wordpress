@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.110.1] - 2026-12-11
+
+### Added
+- New pull request check, "Theme follows plugin": work that goes into this plugin must also go into the BlueWorx theme. A pull request that changes the plugin's code must link the matching theme pull request, or say why it is not needed, in its description. The pull request template now asks for it.
+
 ## [1.110.0] - 2026-12-08
 
 ### Fixed
