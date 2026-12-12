@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.110.2] - 2026-12-12
+
+### Changed
+- Checked on WordPress 7.2: everything works, so the plugin now says it is tested up to 7.2. Nothing else changes.
+
 ## [1.110.1] - 2026-12-11
 
 ### Added
