@@ -71,6 +71,17 @@ function blueworx_register_settings_page() {
 	// Listed while the function is on, reachable but unlisted while it is off,
 	// the same as single sign-on, so the screen can explain itself.
 	add_submenu_page(
+		blueworx_feature_enabled( 'cookie_consent' ) ? 'blueworx-labs-wordpress' : null,
+		esc_html__( 'Cookie consent', 'blueworx-labs-wordpress' ),
+		esc_html__( 'Cookie consent', 'blueworx-labs-wordpress' ),
+		'manage_options',
+		'blueworx-consent',
+		'blueworx_render_consent_page'
+	);
+
+	// Listed while the function is on, reachable but unlisted while it is off,
+	// the same as single sign-on, so the screen can explain itself.
+	add_submenu_page(
 		blueworx_feature_enabled( 'klaviyo' ) ? 'blueworx-labs-wordpress' : null,
 		esc_html__( 'Klaviyo', 'blueworx-labs-wordpress' ),
 		esc_html__( 'Klaviyo', 'blueworx-labs-wordpress' ),
@@ -1058,6 +1069,16 @@ function blueworx_get_feature_detail_html( $key ) {
 				'label' => __( 'Open Tracking codes page', 'blueworx-labs-wordpress' ),
 				'icon'  => 'chart-line',
 				'href'  => admin_url( 'admin.php?page=blueworx-tracking' ),
+			)
+		);
+	}
+
+	if ( 'cookie_consent' === $key ) {
+		return blueworx_ds_button(
+			array(
+				'label' => __( 'Open Cookie consent page', 'blueworx-labs-wordpress' ),
+				'icon'  => 'shield',
+				'href'  => admin_url( 'admin.php?page=blueworx-consent' ),
 			)
 		);
 	}
