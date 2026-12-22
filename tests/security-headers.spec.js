@@ -33,14 +33,18 @@ test.describe('Browser security headers', () => {
   });
 
   test('a post embed can still be framed by other sites, a normal page cannot', async ({ request }) => {
-    // The sample post every WordPress install starts with.
-    const embed = await request.get(`${baseURL}/?p=1&embed=true`);
+    // Any published post will do; the sample post may have been deleted.
+    const posts = await request.get(`${baseURL}/wp-json/wp/v2/posts?per_page=1&_fields=id`);
+    const [post] = posts.ok() ? await posts.json() : [];
+    test.skip(!post, 'This site has no published post to embed.');
+
+    const embed = await request.get(`${baseURL}/?p=${post.id}&embed=true`);
     expect(embed.status()).toBe(200);
     expect(embed.headers()['x-frame-options']).toBeUndefined();
     // Everything else on the embed response is still protected.
     expect(embed.headers()['x-content-type-options']).toBe('nosniff');
 
-    const page = await request.get(`${baseURL}/?p=1`);
+    const page = await request.get(`${baseURL}/?p=${post.id}`);
     expect(page.headers()['x-frame-options']).toBe('SAMEORIGIN');
   });
 
@@ -59,6 +63,12 @@ test.describe('Browser security headers', () => {
 
   test('the customizer preview still loads', async ({ page }) => {
     await login(page);
+
+    // The preview frame's own page, as the server sent it.
+    const previewResponse = page.waitForResponse(
+      (r) => r.url().includes('customize_messenger_channel') && r.request().resourceType() === 'document',
+      { timeout: 60_000 }
+    );
     const response = await page.goto('/wp-admin/customize.php');
 
     expect(response.status()).toBeLessThan(400);
@@ -80,6 +90,10 @@ test.describe('Browser security headers', () => {
 
     // A themed error page also has body classes, so rule that out, and check
     // the frame is the site's own page.
+    const preview = await previewResponse;
+    expect(preview.status()).toBeLessThan(400);
+    expect(preview.headers()['content-type']).toContain('text/html');
+
     const frame = page.frames().find((f) => f.url().includes('customize_messenger_channel'));
     expect(frame.url().startsWith(baseURL)).toBe(true);
     expect(await frame.evaluate(() => document.body.className)).not.toMatch(/\berror404\b/);

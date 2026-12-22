@@ -389,36 +389,19 @@ function blueworx_security_headers() {
 }
 
 /**
- * Whether this request is a page builder or customizer preview frame, which
- * must be left exactly as the builder sends it.
+ * Whether this request is the customizer's preview frame, which is left exactly
+ * as WordPress sends it.
  *
- * A preview is shown inside the editor on the same site, which SAMEORIGIN
- * allows, but a builder can also load it from a different address while it is
- * being edited. Skipping costs nothing: a preview is only ever seen by a person
- * who is signed in and editing.
+ * WordPress itself checks the customizer's nonce and the user's rights before it
+ * reports a preview, so a visitor cannot ask for one. Page builder previews,
+ * Elementor's included, are loaded from the same site inside the editor, which
+ * SAMEORIGIN allows, so they get the headers like any other page and need no
+ * exception that a public address could borrow.
  *
  * @return bool True when no headers should be added.
  */
 function blueworx_security_headers_skip_request() {
-	if ( function_exists( 'is_customize_preview' ) && is_customize_preview() ) {
-		return true;
-	}
-
-	// The query arg alone proves nothing: anyone can add it to a public address.
-	// It carries the ID of the page being edited, so trust it only when Elementor
-	// is running and the visitor may edit that very page. A contributor who can
-	// edit their own posts cannot use it to strip the headers from another one.
-	// Reading a query arg to decide whether to hold headers back; no state
-	// change, and a nonce cannot exist on a preview URL a builder generated.
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-	if ( ! isset( $_GET['elementor-preview'] ) || ! defined( 'ELEMENTOR_VERSION' ) ) {
-		return false;
-	}
-
-	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-	$post_id = absint( wp_unslash( $_GET['elementor-preview'] ) );
-
-	return $post_id > 0 && current_user_can( 'edit_post', $post_id );
+	return function_exists( 'is_customize_preview' ) && is_customize_preview();
 }
 
 /**
@@ -465,6 +448,10 @@ function blueworx_add_security_headers( $headers ) {
 	foreach ( blueworx_security_headers() as $name => $value ) {
 		if ( ! isset( $present[ strtolower( $name ) ] ) ) {
 			$headers[ $name ] = $value;
+
+			if ( 'x-frame-options' === strtolower( $name ) ) {
+				$GLOBALS['blueworx_frame_header_added'] = (string) $value;
+			}
 		}
 	}
 
@@ -472,17 +459,61 @@ function blueworx_add_security_headers( $headers ) {
 }
 
 /**
- * Whether the template chosen for this request is WordPress's post embed page.
+ * Notes the template WordPress's embed lookup chose, whatever its file name.
  *
- * Judged from the template actually chosen, not the request: a request can ask
+ * Runs last on embed_template, so a plugin that supplies its own embed template
+ * under any name is counted too.
+ *
+ * @param string $template Path of the embed template.
+ * @return string The template, unchanged.
+ */
+function blueworx_note_embed_template( $template ) {
+	$GLOBALS['blueworx_embed_template'] = (string) $template;
+
+	return $template;
+}
+
+/**
+ * Whether the template chosen for this request is the post embed page.
+ *
+ * Judged from the template actually loaded, not the request: a request can ask
  * for an embed and still be answered with a regular page (checkout, for one,
- * takes over the whole page), and that page must stay protected.
+ * takes over the whole page through template_include), and that page must stay
+ * protected.
  *
  * @param string $template Path of the template about to be loaded.
  * @return bool True for an embed template.
  */
 function blueworx_template_is_embed( $template ) {
-	return is_embed() && 0 === strpos( basename( (string) $template ), 'embed' );
+	$embed = isset( $GLOBALS['blueworx_embed_template'] ) ? $GLOBALS['blueworx_embed_template'] : '';
+
+	return is_embed() && '' !== $embed && (string) $template === $embed;
+}
+
+/**
+ * Whether the frame header still queued is the one this plugin added.
+ *
+ * Another plugin may have set its own, stricter value after ours; that one is
+ * never removed.
+ *
+ * @return bool True when removing the header only undoes this plugin's default.
+ */
+function blueworx_frame_header_is_ours() {
+	if ( empty( $GLOBALS['blueworx_frame_header_added'] ) ) {
+		return false;
+	}
+
+	$ours = 'x-frame-options: ' . strtolower( $GLOBALS['blueworx_frame_header_added'] );
+
+	foreach ( blueworx_queued_headers() as $line ) {
+		$line = strtolower( trim( (string) $line ) );
+
+		if ( 0 === strpos( $line, 'x-frame-options:' ) && preg_replace( '/\s+/', ' ', $line ) !== $ours ) {
+			return false;
+		}
+	}
+
+	return true;
 }
 
 /**
@@ -497,7 +528,7 @@ function blueworx_template_is_embed( $template ) {
  * @return string The template, unchanged.
  */
 function blueworx_allow_embed_framing( $template ) {
-	if ( blueworx_template_is_embed( $template ) && ! headers_sent() ) {
+	if ( blueworx_template_is_embed( $template ) && blueworx_frame_header_is_ours() && ! headers_sent() ) {
 		header_remove( 'X-Frame-Options' );
 	}
 
@@ -506,5 +537,6 @@ function blueworx_allow_embed_framing( $template ) {
 
 if ( blueworx_feature_enabled( 'security_headers' ) ) {
 	add_filter( 'wp_headers', 'blueworx_add_security_headers' );
+	add_filter( 'embed_template', 'blueworx_note_embed_template', 9999 );
 	add_filter( 'template_include', 'blueworx_allow_embed_framing', 9999 );
 }

@@ -257,7 +257,21 @@ $GLOBALS['options'] = array(
 	'blueworx_labs_db_version'    => 14,
 	'blueworx_feature_rest_users' => '0',
 );
-blueworx_migrate_rest_users_back_on();
+
+// Run the upgrade the way WordPress does: through the callback the plugin
+// registered on plugins_loaded, not by calling the step directly.
+check(
+	'the upgrade runs on plugins_loaded, before any REST request is served',
+	isset( $GLOBALS['hooks']['plugins_loaded']['callback'] ) ? $GLOBALS['hooks']['plugins_loaded']['callback'] : null,
+	'blueworx_run_pending_labs_migrations'
+);
+call_user_func( $GLOBALS['hooks']['plugins_loaded']['callback'] );
+
+check(
+	'the upgrade records that it ran',
+	$GLOBALS['options']['blueworx_labs_db_version'],
+	blueworx_get_labs_db_version()
+);
 
 check(
 	'once the upgrade has switched it on, the same request is refused',

@@ -111,23 +111,57 @@ unset( $GLOBALS['filters']['blueworx_queued_headers'] );
 
 echo "\nPost embeds on other sites\n";
 
-$GLOBALS['embed'] = true;
-check( 'the WordPress embed template may be framed by other sites', blueworx_template_is_embed( '/theme/embed.php' ), true );
-check( 'so may a theme variant of it', blueworx_template_is_embed( '/theme/embed-post.php' ), true );
+$GLOBALS['blueworx_embed_template'] = '/plugin/templates/any-name.php';
+$GLOBALS['embed']                   = true;
+check(
+	'the template the embed lookup chose may be framed, whatever its file name',
+	blueworx_template_is_embed( '/plugin/templates/any-name.php' ),
+	true
+);
 check(
 	'but a regular page answering an embed request stays protected, as checkout does',
 	blueworx_template_is_embed( '/plugin/templates/checkout.php' ),
 	false
 );
+check(
+	'the embed lookup is noted last on embed_template',
+	isset( $GLOBALS['hooks']['embed_template']['priority'] ) ? $GLOBALS['hooks']['embed_template']['priority'] : 0,
+	9999
+);
+check( 'noting it leaves the template unchanged', blueworx_note_embed_template( '/theme/embed.php' ), '/theme/embed.php' );
 $GLOBALS['embed'] = false;
 check( 'and an ordinary request is never an embed', blueworx_template_is_embed( '/theme/embed.php' ), false );
 check( 'the template is passed through untouched', blueworx_allow_embed_framing( '/theme/index.php' ), '/theme/index.php' );
+unset( $GLOBALS['blueworx_embed_template'] );
 
 check(
 	'the check runs late on template_include, after plugins have chosen their template',
 	isset( $GLOBALS['hooks']['template_include']['priority'] ) ? $GLOBALS['hooks']['template_include']['priority'] : 0,
 	9999
 );
+
+echo "\nOnly this plugin's own frame header is ever removed\n";
+
+unset( $GLOBALS['blueworx_frame_header_added'] );
+blueworx_add_security_headers( array() );
+check( 'adding the default notes it as ours', $GLOBALS['blueworx_frame_header_added'], 'SAMEORIGIN' );
+
+$GLOBALS['filters']['blueworx_queued_headers'] = function () {
+	return array( 'X-Frame-Options: SAMEORIGIN' );
+};
+check( 'our own value still queued may be removed on an embed', blueworx_frame_header_is_ours(), true );
+
+$GLOBALS['filters']['blueworx_queued_headers'] = function () {
+	return array( 'X-Frame-Options: DENY' );
+};
+check( 'a DENY another plugin set after ours is never removed', blueworx_frame_header_is_ours(), false );
+
+unset( $GLOBALS['blueworx_frame_header_added'] );
+$GLOBALS['filters']['blueworx_queued_headers'] = function () {
+	return array( 'X-Frame-Options: SAMEORIGIN' );
+};
+check( 'nor is one this plugin did not add', blueworx_frame_header_is_ours(), false );
+unset( $GLOBALS['filters']['blueworx_queued_headers'] );
 
 echo "\nWhen the headers are held back\n";
 
@@ -140,33 +174,12 @@ check(
 $GLOBALS['customizer'] = false;
 
 $_GET['elementor-preview'] = '12';
-
-check(
-	'a stranger adding the Elementor parameter to a public page still gets the headers',
-	isset( blueworx_add_security_headers( array() )['X-Frame-Options'] ),
-	true
-);
-
 define( 'ELEMENTOR_VERSION', '3.0.0' );
-
-check(
-	'the parameter alone is not enough while nobody who can edit is signed in',
-	isset( blueworx_add_security_headers( array() )['X-Frame-Options'] ),
-	true
-);
-
-$GLOBALS['can_edit'] = array( 99 );
-check(
-	'a person who may edit some other page gets no exemption for this one',
-	isset( blueworx_add_security_headers( array() )['X-Frame-Options'] ),
-	true
-);
-
 $GLOBALS['can_edit'] = array( 12 );
 check(
-	"an editor of that very page, in Elementor's preview frame, is left alone",
-	blueworx_add_security_headers( array() ),
-	array()
+	"Elementor's preview address gets the headers too, so no public address can borrow an exemption",
+	isset( blueworx_add_security_headers( array() )['X-Frame-Options'] ),
+	true
 );
 $GLOBALS['can_edit'] = array();
 unset( $_GET['elementor-preview'] );
