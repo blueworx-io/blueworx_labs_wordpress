@@ -405,12 +405,20 @@ function blueworx_security_headers_skip_request() {
 	}
 
 	// The query arg alone proves nothing: anyone can add it to a public address.
-	// Trust it only when Elementor is running and the visitor can edit, so a
-	// stranger cannot use it to strip the headers from a public page.
+	// It carries the ID of the page being edited, so trust it only when Elementor
+	// is running and the visitor may edit that very page. A contributor who can
+	// edit their own posts cannot use it to strip the headers from another one.
 	// Reading a query arg to decide whether to hold headers back; no state
 	// change, and a nonce cannot exist on a preview URL a builder generated.
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-	return isset( $_GET['elementor-preview'] ) && defined( 'ELEMENTOR_VERSION' ) && current_user_can( 'edit_posts' );
+	if ( ! isset( $_GET['elementor-preview'] ) || ! defined( 'ELEMENTOR_VERSION' ) ) {
+		return false;
+	}
+
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	$post_id = absint( wp_unslash( $_GET['elementor-preview'] ) );
+
+	return $post_id > 0 && current_user_can( 'edit_post', $post_id );
 }
 
 /**
@@ -436,17 +444,14 @@ function blueworx_queued_headers() {
  * already chosen is left alone, whatever its letter case, so this never sends one
  * twice or overrules a decision made on purpose.
  *
- * Two things are left alone on purpose. A header already queued straight
- * through PHP (it is not in the array WordPress passes) wins, so a stricter
- * choice made elsewhere is never replaced by this default. And a WordPress
- * post embed page gets no X-Frame-Options, since other sites show it in a frame
- * by design.
+ * A header already queued straight through PHP (it is not in the array
+ * WordPress passes) wins too, so a stricter choice made elsewhere is never
+ * replaced by this default.
  *
- * @param array          $headers Response headers.
- * @param WP|object|null $wp      The WordPress environment, when passed.
+ * @param array $headers Response headers.
  * @return array Headers with the security headers added.
  */
-function blueworx_add_security_headers( $headers, $wp = null ) {
+function blueworx_add_security_headers( $headers ) {
 	if ( ! is_array( $headers ) || blueworx_security_headers_skip_request() ) {
 		return $headers;
 	}
@@ -455,10 +460,6 @@ function blueworx_add_security_headers( $headers, $wp = null ) {
 
 	foreach ( blueworx_queued_headers() as $queued ) {
 		$present[ strtolower( trim( strstr( (string) $queued, ':', true ) ) ) ] = true;
-	}
-
-	if ( is_object( $wp ) && ! empty( $wp->query_vars['embed'] ) ) {
-		$present['x-frame-options'] = true;
 	}
 
 	foreach ( blueworx_security_headers() as $name => $value ) {
@@ -470,6 +471,40 @@ function blueworx_add_security_headers( $headers, $wp = null ) {
 	return $headers;
 }
 
+/**
+ * Whether the template chosen for this request is WordPress's post embed page.
+ *
+ * Judged from the template actually chosen, not the request: a request can ask
+ * for an embed and still be answered with a regular page (checkout, for one,
+ * takes over the whole page), and that page must stay protected.
+ *
+ * @param string $template Path of the template about to be loaded.
+ * @return bool True for an embed template.
+ */
+function blueworx_template_is_embed( $template ) {
+	return is_embed() && 0 === strpos( basename( (string) $template ), 'embed' );
+}
+
+/**
+ * Lets other sites frame a WordPress post embed page.
+ *
+ * Embeds exist to be shown in a frame on someone else's site, so the frame
+ * header is dropped for that one template and for nothing else. Runs late on
+ * template_include, once every plugin has had its say about which template is
+ * used, and before any output so the header can still be removed.
+ *
+ * @param string $template Path of the template about to be loaded.
+ * @return string The template, unchanged.
+ */
+function blueworx_allow_embed_framing( $template ) {
+	if ( blueworx_template_is_embed( $template ) && ! headers_sent() ) {
+		header_remove( 'X-Frame-Options' );
+	}
+
+	return $template;
+}
+
 if ( blueworx_feature_enabled( 'security_headers' ) ) {
-	add_filter( 'wp_headers', 'blueworx_add_security_headers', 10, 2 );
+	add_filter( 'wp_headers', 'blueworx_add_security_headers' );
+	add_filter( 'template_include', 'blueworx_allow_embed_framing', 9999 );
 }

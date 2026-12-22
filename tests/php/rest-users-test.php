@@ -31,13 +31,45 @@ function add_action( $hook, $callback, $priority = 10, $args = 1 ) {
 	add_filter( $hook, $callback, $priority, $args );
 }
 
+/**
+ * Reads the stored option, as the real gate does, so a test can load the plugin
+ * with the feature off and then let an upgrade switch it on.
+ *
+ * @param string $feature Feature key.
+ * @return bool
+ */
 function blueworx_feature_enabled( $feature ) {
-	return ! empty( $GLOBALS['features'][ $feature ] );
+	$default = ( 'rest_users' === $feature ) ? '1' : '0';
+
+	return '0' !== get_option( 'blueworx_feature_' . $feature, $default );
+}
+
+/**
+ * A request for the user list.
+ */
+class Stub_Request {
+	/**
+	 * The route asked for.
+	 *
+	 * @return string
+	 */
+	public function get_route() {
+		return '/wp/v2/users';
+	}
+}
+
+function is_user_logged_in() {
+	return false;
 }
 
 // phpcs:enable Squiz.Commenting.FunctionComment.Missing
 
-$GLOBALS['features']['rest_users'] = true;
+// The state of a site mid-upgrade: the old step left the feature off, and this
+// file loads before the upgrade that switches it back on has run.
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
 
 require __DIR__ . '/../../includes/security-hardening.php';
 
@@ -204,6 +236,33 @@ check(
 	'a choice already made is never overwritten',
 	$GLOBALS['options']['blueworx_feature_rest_users'],
 	'1'
+);
+
+echo "\nThe first request after the upgrade is already protected\n";
+
+// The plugin was loaded above with the feature off. The upgrade runs after that
+// on the same request, and that request may be the one asking for the list.
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
+
+check(
+	'while the feature is still off, the request goes through',
+	blueworx_restrict_rest_users( null, null, new Stub_Request() ),
+	null
+);
+
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
+blueworx_migrate_rest_users_back_on();
+
+check(
+	'once the upgrade has switched it on, the same request is refused',
+	is_wp_error( blueworx_restrict_rest_users( null, null, new Stub_Request() ) ),
+	true
 );
 
 echo "\nSites the old upgrade switched off are protected again\n";

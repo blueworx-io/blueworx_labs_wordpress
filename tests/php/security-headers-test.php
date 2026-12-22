@@ -40,8 +40,20 @@ function is_ssl() {
 	return ! empty( $GLOBALS['ssl'] );
 }
 
-function current_user_can( $cap ) {
-	return ! empty( $GLOBALS['can_edit'] );
+function current_user_can( $cap, $post_id = 0 ) {
+	return 'edit_post' === $cap && in_array( $post_id, (array) $GLOBALS['can_edit'], true );
+}
+
+function absint( $value ) {
+	return abs( (int) $value );
+}
+
+function wp_unslash( $value ) {
+	return $value;
+}
+
+function is_embed() {
+	return ! empty( $GLOBALS['embed'] );
 }
 
 function is_customize_preview() {
@@ -56,8 +68,10 @@ require __DIR__ . '/../../includes/security-hardening.php';
 
 echo "Which headers go out\n";
 
-$GLOBALS['ssl'] = true;
-$https          = blueworx_security_headers();
+$GLOBALS['can_edit'] = array();
+$GLOBALS['embed']    = false;
+$GLOBALS['ssl']      = true;
+$https               = blueworx_security_headers();
 
 check( 'X-Frame-Options allows only the same site', $https['X-Frame-Options'], 'SAMEORIGIN' );
 check( 'X-Content-Type-Options is nosniff', $https['X-Content-Type-Options'], 'nosniff' );
@@ -87,6 +101,34 @@ check( 'and is not sent twice', isset( $out['X-Frame-Options'] ), false );
 
 check( 'a non-array is passed through untouched', blueworx_add_security_headers( null ), null );
 
+$GLOBALS['filters']['blueworx_queued_headers'] = function () {
+	return array( 'X-Frame-Options: DENY' );
+};
+$out = blueworx_add_security_headers( array() );
+check( 'a header already queued with PHP wins over the default', isset( $out['X-Frame-Options'] ), false );
+check( 'the others are still added', $out['X-Content-Type-Options'], 'nosniff' );
+unset( $GLOBALS['filters']['blueworx_queued_headers'] );
+
+echo "\nPost embeds on other sites\n";
+
+$GLOBALS['embed'] = true;
+check( 'the WordPress embed template may be framed by other sites', blueworx_template_is_embed( '/theme/embed.php' ), true );
+check( 'so may a theme variant of it', blueworx_template_is_embed( '/theme/embed-post.php' ), true );
+check(
+	'but a regular page answering an embed request stays protected, as checkout does',
+	blueworx_template_is_embed( '/plugin/templates/checkout.php' ),
+	false
+);
+$GLOBALS['embed'] = false;
+check( 'and an ordinary request is never an embed', blueworx_template_is_embed( '/theme/embed.php' ), false );
+check( 'the template is passed through untouched', blueworx_allow_embed_framing( '/theme/index.php' ), '/theme/index.php' );
+
+check(
+	'the check runs late on template_include, after plugins have chosen their template',
+	isset( $GLOBALS['hooks']['template_include']['priority'] ) ? $GLOBALS['hooks']['template_include']['priority'] : 0,
+	9999
+);
+
 echo "\nWhen the headers are held back\n";
 
 $GLOBALS['customizer'] = true;
@@ -113,13 +155,20 @@ check(
 	true
 );
 
-$GLOBALS['can_edit'] = true;
+$GLOBALS['can_edit'] = array( 99 );
 check(
-	"an editor in Elementor's preview frame is left alone",
+	'a person who may edit some other page gets no exemption for this one',
+	isset( blueworx_add_security_headers( array() )['X-Frame-Options'] ),
+	true
+);
+
+$GLOBALS['can_edit'] = array( 12 );
+check(
+	"an editor of that very page, in Elementor's preview frame, is left alone",
 	blueworx_add_security_headers( array() ),
 	array()
 );
-$GLOBALS['can_edit'] = false;
+$GLOBALS['can_edit'] = array();
 unset( $_GET['elementor-preview'] );
 
 $GLOBALS['filters']['blueworx_security_headers'] = function ( $headers ) {
@@ -139,12 +188,6 @@ check(
 	'on wp_headers, which only front-end page requests use',
 	isset( $GLOBALS['hooks']['wp_headers']['callback'] ) ? $GLOBALS['hooks']['wp_headers']['callback'] : null,
 	'blueworx_add_security_headers'
-);
-
-check(
-	'handing the filter the WP object as well, to spot embeds',
-	$GLOBALS['hooks']['wp_headers']['args'],
-	2
 );
 
 finish();

@@ -32,6 +32,18 @@ test.describe('Browser security headers', () => {
     }
   });
 
+  test('a post embed can still be framed by other sites, a normal page cannot', async ({ request }) => {
+    // The sample post every WordPress install starts with.
+    const embed = await request.get(`${baseURL}/?p=1&embed=true`);
+    expect(embed.status()).toBe(200);
+    expect(embed.headers()['x-frame-options']).toBeUndefined();
+    // Everything else on the embed response is still protected.
+    expect(embed.headers()['x-content-type-options']).toBe('nosniff');
+
+    const page = await request.get(`${baseURL}/?p=1`);
+    expect(page.headers()['x-frame-options']).toBe('SAMEORIGIN');
+  });
+
   test('the block editor still loads and works', async ({ page }) => {
     await login(page);
     await page.goto('/wp-admin/post-new.php');
@@ -64,7 +76,14 @@ test.describe('Browser security headers', () => {
         },
         { timeout: 60_000 }
       )
-      .toMatch(/\S/);
+      .toMatch(/\b(home|blog|page|single|archive)\b/);
+
+    // A themed error page also has body classes, so rule that out, and check
+    // the frame is the site's own page.
+    const frame = page.frames().find((f) => f.url().includes('customize_messenger_channel'));
+    expect(frame.url().startsWith(baseURL)).toBe(true);
+    expect(await frame.evaluate(() => document.body.className)).not.toMatch(/\berror404\b/);
+    expect(await frame.evaluate(() => document.querySelectorAll('body *').length)).toBeGreaterThan(5);
   });
 });
 
