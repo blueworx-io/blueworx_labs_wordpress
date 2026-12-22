@@ -205,6 +205,7 @@ const FEATURE_SECTIONS = {
   xmlrpc: 'security',
   author_slugs: 'security',
   rest_users: 'security',
+  security_headers: 'security',
   application_passwords: 'security',
   comments: 'content',
   page_excerpts: 'content',

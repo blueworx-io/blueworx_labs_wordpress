@@ -79,6 +79,18 @@ check(
 	false
 );
 
+check(
+	'a different letter case does not slip past, because core matches routes without regard to case',
+	blueworx_rest_users_route_is_restricted( '/WP/v2/Users' ),
+	true
+);
+
+check(
+	'and the caller asking about itself stays exempt in any case',
+	blueworx_rest_users_route_is_restricted( '/wp/v2/users/ME' ),
+	false
+);
+
 echo "\nWho is refused\n";
 
 check(
@@ -192,6 +204,50 @@ check(
 	'a choice already made is never overwritten',
 	$GLOBALS['options']['blueworx_feature_rest_users'],
 	'1'
+);
+
+echo "\nSites the old upgrade switched off are protected again\n";
+
+// 1.57.0 wrote this option to '0' on every site that already ran the plugin,
+// so on live sites the public user list stayed open even though the feature is
+// meant to be on.
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
+blueworx_migrate_rest_users_back_on();
+
+check(
+	'a site the old upgrade wrote off is switched on',
+	$GLOBALS['options']['blueworx_feature_rest_users'],
+	'1'
+);
+
+$GLOBALS['options'] = array( 'blueworx_labs_db_version' => 14 );
+blueworx_migrate_rest_users_back_on();
+
+check(
+	'a site with nothing stored is left to the default (on)',
+	isset( $GLOBALS['options']['blueworx_feature_rest_users'] ),
+	false
+);
+
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '1',
+);
+blueworx_migrate_rest_users_back_on();
+
+check(
+	'a site already on stays on',
+	$GLOBALS['options']['blueworx_feature_rest_users'],
+	'1'
+);
+
+check(
+	'the upgrade version moved on so the step runs once',
+	blueworx_get_labs_db_version() >= 15,
+	true
 );
 
 finish();

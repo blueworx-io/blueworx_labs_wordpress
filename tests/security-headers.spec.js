@@ -1,0 +1,82 @@
+import {
+  test,
+  expect,
+  isPlaceholder,
+  ADMIN_USER,
+  ADMIN_PASS,
+  baseURL,
+  login,
+} from './helpers.js';
+
+const USERS_ROUTE = '/wp-json/wp/v2/users';
+
+test.describe('Browser security headers', () => {
+  test.skip(
+    isPlaceholder || !ADMIN_USER || !ADMIN_PASS,
+    'No real staging/preview URL and/or WP_ADMIN_USER / WP_ADMIN_PASS configured yet.'
+  );
+
+  test('the home page carries the security headers', async ({ request }) => {
+    const response = await request.get(`${baseURL}/`);
+    const headers = response.headers();
+
+    expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(headers['x-content-type-options']).toBe('nosniff');
+    expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+
+    // Only meaningful over HTTPS; the local test site is plain HTTP.
+    if (baseURL.startsWith('https://')) {
+      expect(headers['strict-transport-security']).toContain('max-age=');
+    } else {
+      expect(headers['strict-transport-security']).toBeUndefined();
+    }
+  });
+
+  test('the block editor still loads and works', async ({ page }) => {
+    await login(page);
+    await page.goto('/wp-admin/post-new.php');
+    await page.waitForFunction(() => window.wp && window.wp.apiFetch);
+
+    const me = await page.evaluate(async () => {
+      const user = await window.wp.apiFetch({ path: '/wp/v2/users/me' });
+      return typeof user.id;
+    });
+
+    expect(me).toBe('number');
+  });
+
+  test('the customizer preview still loads', async ({ page }) => {
+    await login(page);
+    const response = await page.goto('/wp-admin/customize.php');
+
+    expect(response.status()).toBeLessThan(400);
+    await expect(page.locator('#customize-controls, .wp-full-overlay')).not.toHaveCount(0);
+  });
+});
+
+test.describe('The public user list stays shut', () => {
+  test.skip(
+    isPlaceholder || !ADMIN_USER || !ADMIN_PASS,
+    'No real staging/preview URL and/or WP_ADMIN_USER / WP_ADMIN_PASS configured yet.'
+  );
+
+  test('capital letters in the route do not get past the rule', async ({ request }) => {
+    // Core matches routes without regard to case, so this reaches the same
+    // handler as /wp/v2/users.
+    const response = await request.get(`${baseURL}/wp-json/WP/v2/Users`);
+
+    expect(response.status()).toBe(401);
+  });
+
+  test('the ?rest_route form is refused too', async ({ request }) => {
+    const response = await request.get(`${baseURL}/?rest_route=/wp/v2/users`);
+
+    expect(response.status()).toBe(401);
+  });
+
+  test('the plain route is refused', async ({ request }) => {
+    const response = await request.get(`${baseURL}${USERS_ROUTE}`);
+
+    expect(response.status()).toBe(401);
+  });
+});

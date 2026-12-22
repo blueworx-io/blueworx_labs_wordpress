@@ -254,8 +254,13 @@ function blueworx_rest_user_routes() {
 function blueworx_rest_users_route_is_restricted( $route ) {
 	$route = (string) $route;
 
+	// Core matches routes without regard to case, so /WP/v2/Users reaches the same
+	// handler as /wp/v2/users. Compare the same way, or the capital letters walk
+	// straight past this check.
+	$route = strtolower( $route );
+
 	foreach ( blueworx_rest_user_routes() as $prefix ) {
-		$prefix = (string) $prefix;
+		$prefix = strtolower( (string) $prefix );
 
 		if ( '' === $prefix ) {
 			continue;
@@ -344,4 +349,90 @@ if ( blueworx_feature_enabled( 'rest_users' ) ) {
 	// the support role holds list_users, so this rule passes it through and lets
 	// blueworx_support_gate_data_routes() give its own, more specific refusal.
 	add_filter( 'rest_pre_dispatch', 'blueworx_restrict_rest_users', 5, 3 );
+}
+
+/**
+ * The browser security headers sent on front-end pages.
+ *
+ * A Content-Security-Policy is deliberately left out: it needs to be written per
+ * site, and a wrong one breaks the site.
+ *
+ * Strict-Transport-Security is sent only when the page itself came over HTTPS,
+ * because a browser ignores it on plain HTTP and a site still moving to HTTPS
+ * should not be told to insist on it. It does not name subdomains: they may not
+ * all be on HTTPS.
+ *
+ * @return array Header values keyed by header name.
+ */
+function blueworx_security_headers() {
+	$headers = array(
+		'X-Frame-Options'        => 'SAMEORIGIN',
+		'X-Content-Type-Options' => 'nosniff',
+		'Referrer-Policy'        => 'strict-origin-when-cross-origin',
+	);
+
+	if ( is_ssl() ) {
+		$headers['Strict-Transport-Security'] = 'max-age=31536000';
+	}
+
+	/**
+	 * Filters the security headers before they are sent.
+	 *
+	 * @param array $headers Header values keyed by header name.
+	 */
+	return (array) apply_filters( 'blueworx_security_headers', $headers );
+}
+
+/**
+ * Whether this request is a page builder or customizer preview frame, which
+ * must be left exactly as the builder sends it.
+ *
+ * A preview is shown inside the editor on the same site, which SAMEORIGIN
+ * allows, but a builder can also load it from a different address while it is
+ * being edited. Skipping costs nothing: a preview is only ever seen by a person
+ * who is signed in and editing.
+ *
+ * @return bool True when no headers should be added.
+ */
+function blueworx_security_headers_skip_request() {
+	if ( function_exists( 'is_customize_preview' ) && is_customize_preview() ) {
+		return true;
+	}
+
+	// Reading a query arg to decide whether to hold headers back; no state
+	// change, and a nonce cannot exist on a preview URL a builder generated.
+	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+	return isset( $_GET['elementor-preview'] );
+}
+
+/**
+ * Adds the security headers to a front-end page response.
+ *
+ * Hooked on wp_headers, which WordPress applies only when it serves a page: not
+ * to wp-admin (so the block editor and Elementor's editor are untouched), not to
+ * REST calls, and not to admin-ajax. A header another plugin or the server has
+ * already chosen is left alone, whatever its letter case, so this never sends one
+ * twice or overrules a decision made on purpose.
+ *
+ * @param array $headers Response headers.
+ * @return array Headers with the security headers added.
+ */
+function blueworx_add_security_headers( $headers ) {
+	if ( ! is_array( $headers ) || blueworx_security_headers_skip_request() ) {
+		return $headers;
+	}
+
+	$present = array_change_key_case( $headers, CASE_LOWER );
+
+	foreach ( blueworx_security_headers() as $name => $value ) {
+		if ( ! isset( $present[ strtolower( $name ) ] ) ) {
+			$headers[ $name ] = $value;
+		}
+	}
+
+	return $headers;
+}
+
+if ( blueworx_feature_enabled( 'security_headers' ) ) {
+	add_filter( 'wp_headers', 'blueworx_add_security_headers' );
 }

@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.113.0] - 2026-12-22
+
+### Fixed
+- The public user list is now hidden on every site. An old update had switched "Hide the user list from the public API" off on sites that already had the plugin, so anyone signed out could still read usernames at /wp-json/wp/v2/users. The update switches it back on once; you can still turn it off under Enhancements, Security.
+- Typing the user route with capital letters no longer gets past the rule.
+
+### Added
+- New "Browser security headers" switch under Enhancements, Security, on by default. Public pages now tell browsers not to let other sites frame them, not to guess file types, to share less about where visitors came from, and (on HTTPS) to always use the secure address. The editors, the customizer preview and Elementor's preview are not affected.
+
 ## [1.112.0] - 2026-12-22
 
 ### Changed

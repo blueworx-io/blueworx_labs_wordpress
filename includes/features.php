@@ -157,6 +157,13 @@ function blueworx_get_feature_definitions() {
 			'detail'      => null,
 			'guide'       => false,
 		),
+		'security_headers'      => array(
+			'label'       => __( 'Browser security headers', 'blueworx-labs-wordpress' ),
+			'description' => __( 'Tells visitors\' browsers to keep your site out of other people\'s frames, not to guess file types, to share less about where visitors came from, and (on HTTPS) to always use the secure address. Sent on public pages only, so the editors are not affected.', 'blueworx-labs-wordpress' ),
+			'section'     => 'security',
+			'detail'      => null,
+			'guide'       => false,
+		),
 		'application_passwords' => array(
 			'label'       => __( 'Application passwords', 'blueworx-labs-wordpress' ),
 			'description' => __( 'Hidden by default. When enabled, only admins can see Application Passwords on admin user profiles.', 'blueworx-labs-wordpress' ),

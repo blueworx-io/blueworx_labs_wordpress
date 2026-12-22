@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @return int Current migration version.
  */
 function blueworx_get_labs_db_version() {
-	return 14;
+	return 15;
 }
 
 /**
@@ -76,6 +76,28 @@ function blueworx_migrate_rest_users_default() {
 	}
 
 	update_option( 'blueworx_feature_rest_users', '0' );
+}
+
+/**
+ * Switches the public user list protection back on where the step above
+ * switched it off.
+ *
+ * blueworx_migrate_rest_users_default() wrote `0` on every site that already
+ * ran the plugin when the feature arrived, so on live sites the feature was
+ * off and /wp/v2/users kept listing usernames to anyone signed out, while the
+ * feature is meant to be on everywhere. That step cannot be told apart from an
+ * owner switching it off: both leave a `0`. This is a security default, so the
+ * `0` is turned into `1` once. An owner who really needs the list open can
+ * switch it off again afterwards and it stays off, because this runs once.
+ *
+ * @return void
+ */
+function blueworx_migrate_rest_users_back_on() {
+	if ( '0' !== get_option( 'blueworx_feature_rest_users', null ) ) {
+		return;
+	}
+
+	update_option( 'blueworx_feature_rest_users', '1' );
 }
 
 /**
@@ -741,6 +763,11 @@ function blueworx_run_pending_labs_migrations() {
 	// Must run before the version row write, like the other new defaults.
 	if ( $stored_version < 14 ) {
 		blueworx_migrate_email_sender_default();
+	}
+
+	// A security default the earlier step switched off by mistake.
+	if ( $stored_version < 15 ) {
+		blueworx_migrate_rest_users_back_on();
 	}
 
 	update_option( 'blueworx_labs_db_version', $current_version );
