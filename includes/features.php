@@ -353,6 +353,7 @@ function blueworx_get_feature_definitions() {
 			'label'       => __( 'Google speed checks', 'blueworx-labs-wordpress' ),
 			'description' => __( 'Once a week, asks Google (PageSpeed Insights) to check the home page and a few key pages on a phone and a desktop, keeps the scores so you can see if the site gets faster or slower, and flags any page below the agreed level. Results go to one combined email, not one per site.', 'blueworx-labs-wordpress' ),
 			'section'     => 'performance',
+			'default'     => '0',
 			'detail'      => 'pagespeed',
 			'guide'       => false,
 		),
