@@ -51,6 +51,20 @@ test.describe('Browser security headers', () => {
 
     expect(response.status()).toBeLessThan(400);
     await expect(page.locator('#customize-controls, .wp-full-overlay')).not.toHaveCount(0);
+
+    // The controls appear even when the browser refuses the preview frame, so
+    // check the frame itself holds a rendered site page. WordPress puts classes
+    // on a page's body; a browser error page has none.
+    await expect
+      .poll(
+        async () => {
+          const frame = page.frames().find((f) => f.url().includes('customize_messenger_channel'));
+          if (!frame) return '';
+          return frame.evaluate(() => document.body.className).catch(() => '');
+        },
+        { timeout: 60_000 }
+      )
+      .toMatch(/\S/);
   });
 });
 

@@ -10,6 +10,8 @@
  * @package BlueWorxLabs
  */
 
+// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals
+
 require __DIR__ . '/stubs.php';
 
 $GLOBALS['hooks'] = array();
@@ -36,6 +38,10 @@ function blueworx_feature_enabled( $feature ) {
 
 function is_ssl() {
 	return ! empty( $GLOBALS['ssl'] );
+}
+
+function current_user_can( $cap ) {
+	return ! empty( $GLOBALS['can_edit'] );
 }
 
 function is_customize_preview() {
@@ -92,11 +98,28 @@ check(
 $GLOBALS['customizer'] = false;
 
 $_GET['elementor-preview'] = '12';
+
 check(
-	"not in Elementor's preview frame",
+	'a stranger adding the Elementor parameter to a public page still gets the headers',
+	isset( blueworx_add_security_headers( array() )['X-Frame-Options'] ),
+	true
+);
+
+define( 'ELEMENTOR_VERSION', '3.0.0' );
+
+check(
+	'the parameter alone is not enough while nobody who can edit is signed in',
+	isset( blueworx_add_security_headers( array() )['X-Frame-Options'] ),
+	true
+);
+
+$GLOBALS['can_edit'] = true;
+check(
+	"an editor in Elementor's preview frame is left alone",
 	blueworx_add_security_headers( array() ),
 	array()
 );
+$GLOBALS['can_edit'] = false;
 unset( $_GET['elementor-preview'] );
 
 $GLOBALS['filters']['blueworx_security_headers'] = function ( $headers ) {
@@ -116,6 +139,12 @@ check(
 	'on wp_headers, which only front-end page requests use',
 	isset( $GLOBALS['hooks']['wp_headers']['callback'] ) ? $GLOBALS['hooks']['wp_headers']['callback'] : null,
 	'blueworx_add_security_headers'
+);
+
+check(
+	'handing the filter the WP object as well, to spot embeds',
+	$GLOBALS['hooks']['wp_headers']['args'],
+	2
 );
 
 finish();

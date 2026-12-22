@@ -327,6 +327,13 @@ function blueworx_rest_users_request_denied( $route, $logged_in ) {
 function blueworx_restrict_rest_users( $result, $server, $request ) {
 	unset( $server );
 
+	// Read now, not when this file loaded. The upgrade that switches the feature
+	// back on runs after this file is included, so a load-time check would leave
+	// the very first request after the update unprotected.
+	if ( ! blueworx_feature_enabled( 'rest_users' ) ) {
+		return $result;
+	}
+
 	// Something ahead of this has already answered the request; leave it alone.
 	if ( null !== $result ) {
 		return $result;
@@ -343,13 +350,11 @@ function blueworx_restrict_rest_users( $result, $server, $request ) {
 	);
 }
 
-if ( blueworx_feature_enabled( 'rest_users' ) ) {
-	// Priority 5: ahead of support access's own gates (10 and 11), which speak
-	// only for the support account and would otherwise never be reached for it —
-	// the support role holds list_users, so this rule passes it through and lets
-	// blueworx_support_gate_data_routes() give its own, more specific refusal.
-	add_filter( 'rest_pre_dispatch', 'blueworx_restrict_rest_users', 5, 3 );
-}
+// Priority 5: ahead of support access's own gates (10 and 11), which speak
+// only for the support account and would otherwise never be reached for it —
+// the support role holds list_users, so this rule passes it through and lets
+// blueworx_support_gate_data_routes() give its own, more specific refusal.
+add_filter( 'rest_pre_dispatch', 'blueworx_restrict_rest_users', 5, 3 );
 
 /**
  * The browser security headers sent on front-end pages.
@@ -399,10 +404,27 @@ function blueworx_security_headers_skip_request() {
 		return true;
 	}
 
+	// The query arg alone proves nothing: anyone can add it to a public address.
+	// Trust it only when Elementor is running and the visitor can edit, so a
+	// stranger cannot use it to strip the headers from a public page.
 	// Reading a query arg to decide whether to hold headers back; no state
 	// change, and a nonce cannot exist on a preview URL a builder generated.
 	// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-	return isset( $_GET['elementor-preview'] );
+	return isset( $_GET['elementor-preview'] ) && defined( 'ELEMENTOR_VERSION' ) && current_user_can( 'edit_posts' );
+}
+
+/**
+ * Headers PHP has already queued for this response, as "Name: value" lines.
+ *
+ * @return array Header lines.
+ */
+function blueworx_queued_headers() {
+	/**
+	 * Filters the header lines treated as already queued.
+	 *
+	 * @param array $lines Header lines from PHP.
+	 */
+	return (array) apply_filters( 'blueworx_queued_headers', headers_list() );
 }
 
 /**
@@ -414,15 +436,30 @@ function blueworx_security_headers_skip_request() {
  * already chosen is left alone, whatever its letter case, so this never sends one
  * twice or overrules a decision made on purpose.
  *
- * @param array $headers Response headers.
+ * Two things are left alone on purpose. A header already queued straight
+ * through PHP (it is not in the array WordPress passes) wins, so a stricter
+ * choice made elsewhere is never replaced by this default. And a WordPress
+ * post embed page gets no X-Frame-Options, since other sites show it in a frame
+ * by design.
+ *
+ * @param array          $headers Response headers.
+ * @param WP|object|null $wp      The WordPress environment, when passed.
  * @return array Headers with the security headers added.
  */
-function blueworx_add_security_headers( $headers ) {
+function blueworx_add_security_headers( $headers, $wp = null ) {
 	if ( ! is_array( $headers ) || blueworx_security_headers_skip_request() ) {
 		return $headers;
 	}
 
 	$present = array_change_key_case( $headers, CASE_LOWER );
+
+	foreach ( blueworx_queued_headers() as $queued ) {
+		$present[ strtolower( trim( strstr( (string) $queued, ':', true ) ) ) ] = true;
+	}
+
+	if ( is_object( $wp ) && ! empty( $wp->query_vars['embed'] ) ) {
+		$present['x-frame-options'] = true;
+	}
 
 	foreach ( blueworx_security_headers() as $name => $value ) {
 		if ( ! isset( $present[ strtolower( $name ) ] ) ) {
@@ -434,5 +471,5 @@ function blueworx_add_security_headers( $headers ) {
 }
 
 if ( blueworx_feature_enabled( 'security_headers' ) ) {
-	add_filter( 'wp_headers', 'blueworx_add_security_headers' );
+	add_filter( 'wp_headers', 'blueworx_add_security_headers', 10, 2 );
 }

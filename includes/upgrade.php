@@ -82,7 +82,7 @@ function blueworx_migrate_rest_users_default() {
  * Switches the public user list protection back on where the step above
  * switched it off.
  *
- * blueworx_migrate_rest_users_default() wrote `0` on every site that already
+ * The step above, blueworx_migrate_rest_users_default(), wrote `0` on every site that already
  * ran the plugin when the feature arrived, so on live sites the feature was
  * off and /wp/v2/users kept listing usernames to anyone signed out, while the
  * feature is meant to be on everywhere. That step cannot be told apart from an

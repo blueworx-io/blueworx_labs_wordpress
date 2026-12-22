@@ -126,7 +126,7 @@ check(
 echo "\nThe hook is registered when the feature is on\n";
 
 check(
-	'on rest_pre_dispatch',
+	'on rest_pre_dispatch, whatever the setting was when the file loaded',
 	isset( $GLOBALS['hooks']['rest_pre_dispatch']['callback'] ) ? $GLOBALS['hooks']['rest_pre_dispatch']['callback'] : null,
 	'blueworx_restrict_rest_users'
 );
