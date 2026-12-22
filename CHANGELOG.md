@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); this project uses semantic
 versioning.
 
+## [1.112.0] - 2026-12-22
+
+### Changed
+- Google speed checks now start switched off. Sites that never changed the switch stop asking Google each week, since checks need a Google key that isn't set up yet. Switch it on under Enhancements, Performance once a key is added.
+
 ## [1.111.0] - 2026-12-12
 
 ### Added
