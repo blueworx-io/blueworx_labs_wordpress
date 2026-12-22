@@ -31,13 +31,45 @@ function add_action( $hook, $callback, $priority = 10, $args = 1 ) {
 	add_filter( $hook, $callback, $priority, $args );
 }
 
+/**
+ * Reads the stored option, as the real gate does, so a test can load the plugin
+ * with the feature off and then let an upgrade switch it on.
+ *
+ * @param string $feature Feature key.
+ * @return bool
+ */
 function blueworx_feature_enabled( $feature ) {
-	return ! empty( $GLOBALS['features'][ $feature ] );
+	$default = ( 'rest_users' === $feature ) ? '1' : '0';
+
+	return '0' !== get_option( 'blueworx_feature_' . $feature, $default );
+}
+
+/**
+ * A request for the user list.
+ */
+class Stub_Request {
+	/**
+	 * The route asked for.
+	 *
+	 * @return string
+	 */
+	public function get_route() {
+		return '/wp/v2/users';
+	}
+}
+
+function is_user_logged_in() {
+	return false;
 }
 
 // phpcs:enable Squiz.Commenting.FunctionComment.Missing
 
-$GLOBALS['features']['rest_users'] = true;
+// The state of a site mid-upgrade: the old step left the feature off, and this
+// file loads before the upgrade that switches it back on has run.
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
 
 require __DIR__ . '/../../includes/security-hardening.php';
 
@@ -79,6 +111,18 @@ check(
 	false
 );
 
+check(
+	'a different letter case does not slip past, because core matches routes without regard to case',
+	blueworx_rest_users_route_is_restricted( '/WP/v2/Users' ),
+	true
+);
+
+check(
+	'and the caller asking about itself stays exempt in any case',
+	blueworx_rest_users_route_is_restricted( '/wp/v2/users/ME' ),
+	false
+);
+
 echo "\nWho is refused\n";
 
 check(
@@ -114,7 +158,7 @@ check(
 echo "\nThe hook is registered when the feature is on\n";
 
 check(
-	'on rest_pre_dispatch',
+	'on rest_pre_dispatch, whatever the setting was when the file loaded',
 	isset( $GLOBALS['hooks']['rest_pre_dispatch']['callback'] ) ? $GLOBALS['hooks']['rest_pre_dispatch']['callback'] : null,
 	'blueworx_restrict_rest_users'
 );
@@ -192,6 +236,91 @@ check(
 	'a choice already made is never overwritten',
 	$GLOBALS['options']['blueworx_feature_rest_users'],
 	'1'
+);
+
+echo "\nThe first request after the upgrade is already protected\n";
+
+// The plugin was loaded above with the feature off. The upgrade runs after that
+// on the same request, and that request may be the one asking for the list.
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
+
+check(
+	'while the feature is still off, the request goes through',
+	blueworx_restrict_rest_users( null, null, new Stub_Request() ),
+	null
+);
+
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
+
+// Run the upgrade the way WordPress does: through the callback the plugin
+// registered on plugins_loaded, not by calling the step directly.
+check(
+	'the upgrade runs on plugins_loaded, before any REST request is served',
+	isset( $GLOBALS['hooks']['plugins_loaded']['callback'] ) ? $GLOBALS['hooks']['plugins_loaded']['callback'] : null,
+	'blueworx_run_pending_labs_migrations'
+);
+call_user_func( $GLOBALS['hooks']['plugins_loaded']['callback'] );
+
+check(
+	'the upgrade records that it ran',
+	$GLOBALS['options']['blueworx_labs_db_version'],
+	blueworx_get_labs_db_version()
+);
+
+check(
+	'once the upgrade has switched it on, the same request is refused',
+	is_wp_error( blueworx_restrict_rest_users( null, null, new Stub_Request() ) ),
+	true
+);
+
+echo "\nSites the old upgrade switched off are protected again\n";
+
+// 1.57.0 wrote this option to '0' on every site that already ran the plugin,
+// so on live sites the public user list stayed open even though the feature is
+// meant to be on.
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '0',
+);
+blueworx_migrate_rest_users_back_on();
+
+check(
+	'a site the old upgrade wrote off is switched on',
+	$GLOBALS['options']['blueworx_feature_rest_users'],
+	'1'
+);
+
+$GLOBALS['options'] = array( 'blueworx_labs_db_version' => 14 );
+blueworx_migrate_rest_users_back_on();
+
+check(
+	'a site with nothing stored is left to the default (on)',
+	isset( $GLOBALS['options']['blueworx_feature_rest_users'] ),
+	false
+);
+
+$GLOBALS['options'] = array(
+	'blueworx_labs_db_version'    => 14,
+	'blueworx_feature_rest_users' => '1',
+);
+blueworx_migrate_rest_users_back_on();
+
+check(
+	'a site already on stays on',
+	$GLOBALS['options']['blueworx_feature_rest_users'],
+	'1'
+);
+
+check(
+	'the upgrade version moved on so the step runs once',
+	blueworx_get_labs_db_version() >= 15,
+	true
 );
 
 finish();

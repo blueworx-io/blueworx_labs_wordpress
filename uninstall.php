@@ -118,6 +118,7 @@ function blueworx_uninstall_site() {
 	delete_option( 'blueworx_email_log_schema' );
 	delete_option( 'blueworx_feature_email_log' );
 	delete_option( 'blueworx_feature_email_sender' );
+	delete_option( 'blueworx_feature_security_headers' );
 
 	// BlueWorx Support Access: the managed account, the role, and every option
 	// the feature created. On a network the account is shared, and is deleted
